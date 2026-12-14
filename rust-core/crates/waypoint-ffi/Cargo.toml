@@ -16,3 +16,4 @@ waypoint-core = { path = "../waypoint-core", default-features = false }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+boringtun = { version = "0.7.1", default-features = false }

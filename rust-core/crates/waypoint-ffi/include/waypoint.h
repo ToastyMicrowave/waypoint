@@ -53,6 +53,13 @@ int32_t wp_session_clear(const WpSession *session, char **err_out);
 bool wp_session_is_closed(const WpSession *session);
 void wp_session_free(WpSession *session);
 
+// In-app WireGuard loopback reflector (see loopback.rs). Keys are raw 32-byte X25519.
+// Returns the bound UDP port on 127.0.0.1, or a negative code.
+int32_t wp_loopback_start(uint16_t port, const uint8_t *server_private_key,
+                          const uint8_t *client_public_key);
+void wp_loopback_stop(void);
+bool wp_loopback_is_running(void);
+
 void wp_string_free(char *s);
 const char *wp_version(void);
 

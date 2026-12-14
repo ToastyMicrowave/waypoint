@@ -46,6 +46,7 @@ final class AppModel {
     }
 
     func onLaunch() {
+        Loopback.start()
         AppFiles.protectPairingFile()
         keeper.requestWhenInUse()
     }
@@ -54,6 +55,7 @@ final class AppModel {
     /// while suspended, reconnect now (foreground is the best time to restart the
     /// background session, too).
     func onForeground() {
+        Loopback.start()
         if desired != nil, status.activeCoordinate == nil, !status.isBusy, reconnectTask == nil {
             scheduleReconnect(reason: "returned to foreground", immediately: true)
         }

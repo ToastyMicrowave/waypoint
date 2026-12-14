@@ -12,6 +12,8 @@
 //! `wp_string_free`. Panics are caught at the boundary and reported as `WP_ERR_PANIC`;
 //! unwinding into Swift would be undefined behaviour.
 
+pub mod loopback;
+
 use std::ffi::{CStr, CString, c_char};
 use std::io::Write;
 use std::net::IpAddr;

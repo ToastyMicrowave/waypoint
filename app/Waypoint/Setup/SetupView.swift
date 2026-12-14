@@ -36,8 +36,16 @@ struct SetupView: View {
                 }
 
                 Section {
-                    Link("Get LocalDevVPN on the App Store",
-                         destination: URL(string: "https://apps.apple.com/app/id6755608044")!)
+                    Label(Loopback.isRunning ? "Loopback reflector running on 127.0.0.1:\(Loopback.port)" : "Loopback reflector not running",
+                          systemImage: Loopback.isRunning ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .foregroundStyle(Loopback.isRunning ? .green : .red)
+                    if let file = try? Loopback.configFile() {
+                        ShareLink(item: file) {
+                            Label("Add tunnel to WireGuard…", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Link("Get WireGuard on the App Store",
+                         destination: URL(string: "https://apps.apple.com/app/wireguard/id1441195209")!)
                     LabeledContent("Device address") {
                         TextField(DeviceEndpoint.loopbackHost, text: $host)
                             .multilineTextAlignment(.trailing)
@@ -55,7 +63,7 @@ struct SetupView: View {
                 } header: {
                     Text("2. Loopback VPN")
                 } footer: {
-                    Text("Open LocalDevVPN and connect it. It routes \(DeviceEndpoint.loopbackHost) back into this phone, which is how Waypoint reaches the phone's own developer services. Only one VPN can be on at a time, so turn Tailscale off.")
+                    Text("Share the tunnel to WireGuard once, then switch the \"Waypoint\" tunnel on in WireGuard. It sends traffic for \(DeviceEndpoint.loopbackHost) to Waypoint, which bounces it back into the phone. That's how Waypoint reaches the phone's own developer services. Only one VPN can be on at a time, so turn Mullvad and Tailscale off. (LocalDevVPN works too if you have it.)")
                 }
 
                 Section {
