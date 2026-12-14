@@ -1,0 +1,22 @@
+[package]
+name = "waypoint-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Device-side logic for Waypoint: connect, mount the DDI, set/clear simulated location."
+
+[features]
+default = ["usbmuxd", "download"]
+# Discover devices through the host's usbmuxd (Mac/Linux). Off for the iOS static lib,
+# which only ever talks to its own lockdownd over the loopback VPN via a pairing file.
+usbmuxd = []
+# Fetch the Developer Disk Image from the network when it is not cached locally.
+download = ["dep:reqwest"]
+
+[dependencies]
+idevice.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+plist.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }

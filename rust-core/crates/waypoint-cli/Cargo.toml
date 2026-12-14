@@ -1,0 +1,17 @@
+[package]
+name = "waypoint-cli"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "waypoint"
+path = "src/main.rs"
+
+[dependencies]
+waypoint-core = { path = "../waypoint-core" }
+tokio.workspace = true
+tracing.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"

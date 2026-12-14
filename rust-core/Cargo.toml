@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/waypoint-core", "crates/waypoint-cli"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+
+[workspace.dependencies]
+idevice = { version = "=0.1.68", default-features = false, features = [
+    "aws-lc",
+    "usbmuxd",
+    "tcp",
+    "core_device_proxy",
+    "tunnel_tcp_stack",
+    "rsd",
+    "dvt",
+    "location_simulation",
+    "mobile_image_mounter",
+    "tss",
+    "cryptexd",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs"] }
+thiserror = "2"
+tracing = "0.1"
+plist = "1"
