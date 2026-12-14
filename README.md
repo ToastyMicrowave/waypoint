@@ -150,3 +150,7 @@ Then run on your phone from Xcode.
 - The StikDebug / SideStore community, for the on-device loopback approach.
 
 For testing and development on devices you own. Spoofing your location may break the terms of some apps and services.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party crates keep their own licenses (idevice: MIT, boringtun: BSD-3-Clause).
