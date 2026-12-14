@@ -108,6 +108,9 @@ fn spawn_dvt_thread(
         .build()?;
     let handle = std::thread::Builder::new()
         .name("waypoint-dvt".into())
+        // idevice's connect futures need far more than the 512 KB an iOS secondary
+        // thread gets by default (stack overflow seen on-device).
+        .stack_size(16 * 1024 * 1024)
         .spawn(move || rt.block_on(dvt_actor(source, rx, ready)))?;
     Ok(Task::Thread(handle))
 }

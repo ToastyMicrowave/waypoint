@@ -59,17 +59,37 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Mounting uploads ~17 MB over the userspace tunnel and asks Apple's TSS server.
 const DDI_TIMEOUT: Duration = Duration::from_secs(180);
 
-fn timed<T>(
-    limit: Duration,
-    what: &str,
-    fut: impl std::future::Future<Output = Result<T, Error>>,
-) -> Result<T, (i32, String)> {
-    match rt().block_on(async { tokio::time::timeout(limit, fut).await }) {
-        Ok(r) => r.map_err(core_err),
-        Err(_) => Err((
+/// Stack for the thread that drives each call. idevice's connection futures are big
+/// (TLS, XPC, the userspace TCP stack), and polling them needs more stack than an
+/// iOS dispatch worker thread has (512 KB): `wp_rp_probe` overflowed it and the app
+/// died with EXC_BAD_ACCESS in the stack guard page. 16 MB is generous and only
+/// reserved address space until touched.
+const CALL_STACK: usize = 16 * 1024 * 1024;
+
+/// Run `make()`'s future to completion on a fresh big-stack thread, bounded by `limit`.
+/// The future is created on that thread, so it need not be `Send`.
+fn timed<T: Send, F, Fut>(limit: Duration, what: &str, make: F) -> Result<T, (i32, String)>
+where
+    F: FnOnce() -> Fut + Send,
+    Fut: std::future::Future<Output = Result<T, Error>>,
+{
+    let res = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("waypoint-call".into())
+            .stack_size(CALL_STACK)
+            .spawn_scoped(scope, move || {
+                rt().block_on(async { tokio::time::timeout(limit, Box::pin(make())).await })
+            })
+            .map(|h| h.join())
+    });
+    match res {
+        Ok(Ok(Ok(r))) => r.map_err(core_err),
+        Ok(Ok(Err(_))) => Err((
             WP_ERR_TIMEOUT,
             format!("{what} timed out after {} s (is the loopback VPN connected?)", limit.as_secs()),
         )),
+        Ok(Err(_)) => Err((WP_ERR_PANIC, format!("{what}: worker thread panicked"))),
+        Err(e) => Err((WP_ERR, format!("{what}: could not start worker thread: {e}"))),
     }
 }
 
@@ -79,6 +99,7 @@ fn rt() -> &'static Runtime {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("waypoint-rt")
+            .thread_stack_size(8 * 1024 * 1024)
             .enable_all()
             .build()
             .expect("tokio runtime")
@@ -233,7 +254,7 @@ pub unsafe extern "C" fn wp_probe(
             return Err(arg_err("json_out"));
         }
         let t = unsafe { target(host, pairing_file)? };
-        let json = timed(CONNECT_TIMEOUT, "probe", async {
+        let json = timed(CONNECT_TIMEOUT, "probe", move || async move {
             let p = device::provider(&t).await?;
             let info = device::probe(&*p).await?;
             let mounted = ddi::is_mounted(&*p, &info).await.unwrap_or(false);
@@ -287,7 +308,7 @@ pub unsafe extern "C" fn wp_ensure_ddi(
     guard(err_out, || {
         let t = unsafe { target(host, pairing_file)? };
         let dir = unsafe { cstr(ddi_dir) }.map(PathBuf::from);
-        timed(DDI_TIMEOUT, "DDI mount", async {
+        timed(DDI_TIMEOUT, "DDI mount", move || async move {
             let p = device::provider(&t).await?;
             let info = device::probe(&*p).await?;
             let Some(dir) = dir else {
@@ -323,7 +344,7 @@ pub unsafe extern "C" fn wp_session_open(
     let mut out: *mut WpSession = std::ptr::null_mut();
     let code = guard(err_out, || {
         let t = unsafe { target(host, pairing_file)? };
-        let session = timed(CONNECT_TIMEOUT, "connecting", async {
+        let session = timed(CONNECT_TIMEOUT, "connecting", move || async move {
             let p = device::provider(&t).await?;
             let info = device::probe(&*p).await?;
             if info.developer_mode == Some(false) {
@@ -456,7 +477,7 @@ pub unsafe extern "C" fn wp_rp_probe(
             return Err(arg_err("json_out"));
         }
         let (addr, path) = unsafe { rp_args(host, rp_file)? };
-        let json = timed(CONNECT_TIMEOUT, "RemotePairing probe", async {
+        let json = timed(CONNECT_TIMEOUT, "RemotePairing probe", move || async move {
             let mut rpf = waypoint_core::rp::read_pairing(&path).await?;
             let mut t = waypoint_core::rp::open_tunnel(addr, &mut rpf).await?;
             let (v, ddi) = waypoint_core::rp::status(&mut t).await?;
@@ -482,7 +503,7 @@ pub unsafe extern "C" fn wp_rp_ensure_ddi(
     guard(err_out, || {
         let (addr, path) = unsafe { rp_args(host, rp_file)? };
         let dir = unsafe { cstr(ddi_dir) }.map(PathBuf::from);
-        timed(DDI_TIMEOUT, "DDI mount", async {
+        timed(DDI_TIMEOUT, "DDI mount", move || async move {
             let mut rpf = waypoint_core::rp::read_pairing(&path).await?;
             let mut t = waypoint_core::rp::open_tunnel(addr, &mut rpf).await?;
             if waypoint_core::rp::status(&mut t).await?.1.is_some() {
@@ -506,7 +527,7 @@ pub unsafe extern "C" fn wp_rp_session_open(
     let mut out: *mut WpSession = std::ptr::null_mut();
     let code = guard(err_out, || {
         let (addr, path) = unsafe { rp_args(host, rp_file)? };
-        let session = timed(CONNECT_TIMEOUT, "connecting", async {
+        let session = timed(CONNECT_TIMEOUT, "connecting", move || async move {
             let rpf = waypoint_core::rp::read_pairing(&path).await?;
             LocationSession::open_remote_pairing(addr, rpf).await
         })?;

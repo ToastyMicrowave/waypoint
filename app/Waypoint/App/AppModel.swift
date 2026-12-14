@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import SwiftUI
+import WaypointCore
 
 /// UI state for the whole app. Owns the pin, the simulation status, the location
 /// service, route playback and the background keep-alive. Views read it from the
@@ -49,6 +50,7 @@ final class AppModel {
         Loopback.start()
         AppFiles.protectPairingFile()
         keeper.requestWhenInUse()
+        if UserDefaults.standard.bool(forKey: "autotest") { Task { await autotest() } }
     }
 
     /// Back in the foreground: if we meant to be simulating but the session died
@@ -87,6 +89,33 @@ final class AppModel {
     func clearPin() {
         pin = nil
         pinTitle = nil
+    }
+
+    /// Developer self-test, triggered by launching with `-autotest YES` (devicectl).
+    /// Lets the Mac run the full on-device flow and read the result back from
+    /// Library/Application Support/autotest.log without anyone tapping.
+    func autotest() async {
+        let log = LogStore.shared
+        log.append("[autotest] start, host \(AppFiles.host), rp \(AppFiles.hasRPPairingFile)")
+        let t0 = Date()
+        do {
+            if let d = diagnostics {
+                log.append("[autotest] probe: \(try await d.probe())")
+                log.append("[autotest] ddi mounted now: \(try await d.ensureDDI())")
+            }
+            let paris = Coordinate(latitude: 48.8584, longitude: 2.2945)
+            await simulate(paris)
+            log.append("[autotest] status after start (\(String(format: "%.2f", Date().timeIntervalSince(t0))) s): \(status)")
+            try? await Task.sleep(for: .seconds(20))
+            log.append("[autotest] status after 20 s: \(status)")
+            await stop()
+            log.append("[autotest] status after stop: \(status)")
+        } catch {
+            log.append("[autotest] FAILED: \(error.localizedDescription)")
+        }
+        let st = wp_loopback_stats()
+        log.append("[autotest] loopback datagrams \(st.datagrams) handshakes \(st.handshakes) reflected \(st.reflected) errors \(st.errors)")
+        try? log.text.write(to: AppFiles.support.appending(path: "autotest.log"), atomically: true, encoding: .utf8)
     }
 
     // MARK: - Start / Stop
