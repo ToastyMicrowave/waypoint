@@ -1,7 +1,7 @@
 # Generate the Xcode project with:  brew install xcodegen && xcodegen generate
 name: Waypoint
 options:
-  bundleIdPrefix: com.toastymicrowave          # GUESS: change to your own reverse-DNS prefix
+  bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "17.0"                                # MapReader / CLBackgroundActivitySession need 17+; your phone is on 27.2.1
 targets:
@@ -20,8 +20,8 @@ targets:
         UIBackgroundModes: [location]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.toastymicrowave.waypoint
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.waypoint
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
-        # DEVELOPMENT_TEAM: XXXXXXXXXX            # set your free-account team ID here or in Xcode
+        DEVELOPMENT_TEAM:    
