@@ -3,21 +3,40 @@ import MapKit
 import SwiftUI
 
 /// UI state for the whole app. Owns the pin, the simulation status, the location
-/// service and the background keep-alive. Views read it from the environment.
+/// service, route playback and the background keep-alive. Views read it from the
+/// environment; App Intents reach it through `AppModel.shared`.
 @MainActor
 @Observable
 final class AppModel {
+    /// One per process. App Intents run inside the app process (openAppWhenRun) and
+    /// must drive the same session the UI shows, so they need a shared instance.
+    static let shared = AppModel(service: RustLocationService(endpoint: { try AppFiles.endpoint() }))
+
     var pin: Coordinate?
     var pinTitle: String?
     var status: SimulationStatus = .idle
     var camera: MapCameraPosition = .userLocation(fallback: .automatic)
     var authorization: CLAuthorizationStatus = .notDetermined
-
     var showSetup = !AppFiles.hasPairingFile
+
+    let places = SavedPlaces()
+
+    // Route playback
+    var route: GPXRoute?
+    var routeSpeed: RouteSpeed = .walk
+    var routeLoops = false
+    private(set) var routeProgress: Double = 0   // metres along the route
+    private var routeTask: Task<Void, Never>?
+    var isPlayingRoute: Bool { routeTask != nil }
 
     private let service: LocationSimulating
     var diagnostics: DeviceDiagnosing? { service as? DeviceDiagnosing }
     private let keeper = BackgroundKeeper()
+
+    /// What the user asked for, independent of whether the connection is up right
+    /// now. Auto-reconnect restores this after a drop; Stop sets it to nil.
+    private var desired: Coordinate?
+    private var reconnectTask: Task<Void, Never>?
 
     init(service: LocationSimulating) {
         self.service = service
@@ -28,6 +47,15 @@ final class AppModel {
 
     func onLaunch() {
         keeper.requestWhenInUse()
+    }
+
+    /// Back in the foreground: if we meant to be simulating but the session died
+    /// while suspended, reconnect now (foreground is the best time to restart the
+    /// background session, too).
+    func onForeground() {
+        if desired != nil, status.activeCoordinate == nil, !status.isBusy, reconnectTask == nil {
+            scheduleReconnect(reason: "returned to foreground", immediately: true)
+        }
     }
 
     /// Nil when background keep-alive should work; otherwise a short explanation.
@@ -58,24 +86,41 @@ final class AppModel {
         pinTitle = nil
     }
 
+    // MARK: - Start / Stop
+
     /// Start, or move an active simulation to the current pin.
     func start() async {
-        guard let pin, !status.isBusy else { return }
+        guard let pin else { return }
+        stopRoute()
+        await simulate(pin)
+    }
+
+    /// Set the location to `c`, opening the session if needed.
+    func simulate(_ c: Coordinate) async {
+        guard !status.isBusy else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        desired = c
         keeper.requestAlwaysIfNeeded()
         // Keep-alive must start while we're in the foreground, before the session opens.
         keeper.begin()
-        status = .starting(pin)
+        status = .starting(c)
         do {
-            try await service.setLocation(pin)
-            status = .active(pin)
+            try await service.setLocation(c)
+            status = .active(c)
         } catch {
             status = .failed(error.localizedDescription)
+            desired = nil
             keeper.end()
         }
     }
 
     func stop() async {
         guard !status.isBusy else { return }
+        stopRoute()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        desired = nil
         status = .stopping
         do {
             try await service.clearLocation()
@@ -88,6 +133,71 @@ final class AppModel {
         keeper.end()
     }
 
+    var isSimulating: Bool { desired != nil }
+
+    // MARK: - Routes
+
+    func loadRoute(from url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        let r = try GPXRoute.parse(data, fallbackName: url.deletingPathExtension().lastPathComponent)
+        stopRoute()
+        route = r
+        routeProgress = 0
+        if let first = r.points.first {
+            dropPin(at: first, title: r.name, recenter: true)
+        }
+    }
+
+    func clearRoute() {
+        stopRoute()
+        route = nil
+    }
+
+    /// Walk the route at `routeSpeed`, updating the simulated location once a second.
+    /// Apple Maps interpolates between fixes, so 1 Hz looks smooth.
+    func playRoute() {
+        guard let route, routeTask == nil else { return }
+        if routeProgress >= route.length { routeProgress = 0 }
+        routeTask = Task { [weak self] in
+            guard let self else { return }
+            await self.simulate(route.position(at: self.routeProgress))
+            guard self.status.activeCoordinate != nil else { self.routeTask = nil; return }
+            var last = ContinuousClock.now
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if Task.isCancelled { break }
+                let now = ContinuousClock.now
+                let dt = (now - last).seconds
+                last = now
+                // Pause while reconnecting; resume where we were.
+                guard self.status.activeCoordinate != nil else { continue }
+                self.routeProgress += self.routeSpeed.metresPerSecond * dt
+                if self.routeProgress >= route.length {
+                    if self.routeLoops { self.routeProgress = 0 } else { self.routeProgress = route.length }
+                }
+                let c = route.position(at: self.routeProgress)
+                self.desired = c
+                do {
+                    try await self.service.setLocation(c)
+                    self.status = .active(c)
+                } catch {
+                    // A drop event will trigger reconnect; keep the loop alive.
+                }
+                if self.routeProgress >= route.length && !self.routeLoops { break }
+            }
+            self.routeTask = nil
+        }
+    }
+
+    func stopRoute() {
+        routeTask?.cancel()
+        routeTask = nil
+    }
+
+    // MARK: - Auto-reconnect
+
     private func listenForSessionEvents() {
         let events = service.events
         Task { [weak self] in
@@ -95,10 +205,43 @@ final class AppModel {
                 guard let self else { return }
                 switch event {
                 case .dropped(let reason):
-                    self.status = .failed("Connection lost: \(reason)")
-                    self.keeper.end()
+                    if self.desired != nil {
+                        self.scheduleReconnect(reason: reason, immediately: false)
+                    } else {
+                        self.status = .failed("Connection lost: \(reason)")
+                        self.keeper.end()
+                    }
                 }
             }
+        }
+    }
+
+    /// Exponential backoff 1, 2, 4 … 30 s, for up to ~5 minutes. Keeps the background
+    /// keeper running meanwhile, otherwise iOS suspends us and nothing reconnects.
+    private func scheduleReconnect(reason: String, immediately: Bool) {
+        guard reconnectTask == nil else { return }
+        reconnectTask = Task { [weak self] in
+            var delay: Double = immediately ? 0 : 1
+            for attempt in 1...15 {
+                guard let self, !Task.isCancelled else { return }
+                self.status = .reconnecting(attempt: attempt, reason: reason)
+                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                guard !Task.isCancelled, let target = self.desired else { return }
+                do {
+                    try await self.service.setLocation(target)
+                    self.status = .active(target)
+                    self.reconnectTask = nil
+                    return
+                } catch {
+                    delay = min(max(delay * 2, 1), 30)
+                }
+            }
+            guard let self else { return }
+            self.reconnectTask = nil
+            self.desired = nil
+            self.stopRoute()
+            self.status = .failed("Connection lost and couldn't reconnect: \(reason)")
+            self.keeper.end()
         }
     }
 }
@@ -107,6 +250,7 @@ enum SimulationStatus: Equatable {
     case idle
     case starting(Coordinate)
     case active(Coordinate)
+    case reconnecting(attempt: Int, reason: String)
     case stopping
     case failed(String)
 
@@ -119,5 +263,12 @@ enum SimulationStatus: Equatable {
 
     var activeCoordinate: Coordinate? {
         if case .active(let c) = self { c } else { nil }
+    }
+}
+
+private extension Duration {
+    var seconds: Double {
+        let (s, atto) = components
+        return Double(s) + Double(atto) / 1e18
     }
 }
