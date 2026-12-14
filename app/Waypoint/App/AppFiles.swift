@@ -25,7 +25,13 @@ enum AppFiles {
         return bundledDDIDirectory ?? importedDDIDirectory
     }
 
-    static var hasPairingFile: Bool { FileManager.default.fileExists(atPath: pairingFile.path) }
+    /// RemotePairing identity for iOS 27 (made on the Mac with `waypoint-rp pair`).
+    static var rpPairingFile: URL { support.appending(path: "rp-pairing.plist") }
+    static var hasRPPairingFile: Bool { FileManager.default.fileExists(atPath: rpPairingFile.path) }
+
+    static var hasPairingFile: Bool {
+        FileManager.default.fileExists(atPath: pairingFile.path) || hasRPPairingFile
+    }
     static var hasDDI: Bool {
         FileManager.default.fileExists(atPath: ddiDirectory.appending(path: "BuildManifest.plist").path)
     }
@@ -35,13 +41,19 @@ enum AppFiles {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: source)
-        // Sanity check: a pair record is a plist with these keys.
-        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              plist["HostPrivateKey"] != nil, plist["DeviceCertificate"] != nil else {
-            throw LocationSimulationError.backend(code: -2, message: "That file is not a pairing record (missing HostPrivateKey / DeviceCertificate).")
+        // Two kinds: a lockdown pair record (HostPrivateKey, DeviceCertificate) or a
+        // RemotePairing identity from `waypoint-rp pair` (private_key, identifier).
+        let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        let dest: URL
+        if plist?["HostPrivateKey"] != nil, plist?["DeviceCertificate"] != nil {
+            dest = pairingFile
+        } else if plist?["private_key"] != nil, plist?["identifier"] != nil {
+            dest = rpPairingFile
+        } else {
+            throw LocationSimulationError.backend(code: -2, message: "That file is neither a lockdown pairing record nor a RemotePairing identity.")
         }
-        try data.write(to: pairingFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        var url = pairingFile
+        try data.write(to: dest, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var url = dest
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
@@ -63,17 +75,20 @@ enum AppFiles {
 
     /// Re-apply backup exclusion (a file copied in by devicectl or Finder lacks it).
     static func protectPairingFile() {
-        guard hasPairingFile else { return }
-        var url = pairingFile
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? url.setResourceValues(values)
+        for f in [pairingFile, rpPairingFile] where FileManager.default.fileExists(atPath: f.path) {
+            var url = f
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? url.setResourceValues(values)
+        }
     }
 
     static func endpoint() throws -> DeviceEndpoint {
         guard hasPairingFile else {
             throw LocationSimulationError.backend(code: -2, message: "No pairing file yet. Import one in Setup.")
         }
-        return DeviceEndpoint(host: host, pairingFile: pairingFile, ddiDirectory: hasDDI ? ddiDirectory : nil)
+        return DeviceEndpoint(host: host, pairingFile: pairingFile,
+                              rpPairingFile: hasRPPairingFile ? rpPairingFile : nil,
+                              ddiDirectory: hasDDI ? ddiDirectory : nil)
     }
 }

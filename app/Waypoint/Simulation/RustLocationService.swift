@@ -63,7 +63,8 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
             let ep = try self.endpoint()
             var json: UnsafeMutablePointer<CChar>?
             var err: UnsafeMutablePointer<CChar>?
-            let code = wp_probe(ep.host, ep.pairingFile.path, &json, &err)
+            let code = ep.rpPairingFile.map { wp_rp_probe(ep.host, $0.path, &json, &err) }
+                ?? wp_probe(ep.host, ep.pairingFile.path, &json, &err)
             guard code == WP_OK, let json else { throw Self.error(code, err) }
             defer { wp_string_free(json) }
             return String(cString: json)
@@ -76,7 +77,7 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
         try await run {
             let ep = try self.endpoint()
             var err: UnsafeMutablePointer<CChar>?
-            let code = wp_ensure_ddi(ep.host, ep.pairingFile.path, ep.ddiDirectory?.path, &err)
+            let code = Self.ensureDDI(ep, &err)
             guard code >= 0 else { throw Self.error(code, err) }
             self.ddiChecked = true
             return code == 1
@@ -96,7 +97,9 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
             try mountDDI(ep)
             ddiChecked = true
         }
-        guard let s = wp_session_open(ep.host, ep.pairingFile.path, &code, &err) else {
+        let opened = ep.rpPairingFile.map { wp_rp_session_open(ep.host, $0.path, &code, &err) }
+            ?? wp_session_open(ep.host, ep.pairingFile.path, &code, &err)
+        guard let s = opened else {
             ddiChecked = false
             throw Self.error(code, err)
         }
@@ -105,9 +108,18 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
         startWatchdog()
     }
 
+    /// RemotePairing when we have that identity (iOS 27: lockdown sessions are refused
+    /// over the loopback), otherwise the lockdown route.
+    private static func ensureDDI(_ ep: DeviceEndpoint, _ err: inout UnsafeMutablePointer<CChar>?) -> Int32 {
+        if let rp = ep.rpPairingFile {
+            return wp_rp_ensure_ddi(ep.host, rp.path, ep.ddiDirectory?.path, &err)
+        }
+        return wp_ensure_ddi(ep.host, ep.pairingFile.path, ep.ddiDirectory?.path, &err)
+    }
+
     private func mountDDI(_ ep: DeviceEndpoint) throws {
         var err: UnsafeMutablePointer<CChar>?
-        let code = wp_ensure_ddi(ep.host, ep.pairingFile.path, ep.ddiDirectory?.path, &err)
+        let code = Self.ensureDDI(ep, &err)
         guard code >= 0 else { throw Self.error(code, err) }
         if code == 1 { Logger.rust.info("DDI mounted") }
     }
@@ -171,6 +183,8 @@ struct DeviceEndpoint: Sendable {
 
     var host: String = loopbackHost
     var pairingFile: URL
+    /// RemotePairing identity (`waypoint-rp pair`). Preferred when present.
+    var rpPairingFile: URL? = nil
     var ddiDirectory: URL?
 }
 

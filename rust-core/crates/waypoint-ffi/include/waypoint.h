@@ -67,6 +67,12 @@ typedef struct WpLoopbackStats {
 } WpLoopbackStats;
 WpLoopbackStats wp_loopback_stats(void);
 
+// RemotePairing (iOS 27 on-device; no lockdown). rp_file: identity from `waypoint-rp pair`.
+int32_t wp_rp_probe(const char *host, const char *rp_file, char **json_out, char **err_out);
+int32_t wp_rp_ensure_ddi(const char *host, const char *rp_file, const char *ddi_dir, char **err_out);
+WpSession *wp_rp_session_open(const char *host, const char *rp_file,
+                              int32_t *code_out, char **err_out);
+
 void wp_string_free(char *s);
 const char *wp_version(void);
 

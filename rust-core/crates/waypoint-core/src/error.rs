@@ -33,4 +33,13 @@ pub enum Error {
 
     #[error("location session has shut down")]
     SessionClosed,
+
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<std::net::AddrParseError> for Error {
+    fn from(e: std::net::AddrParseError) -> Self {
+        Error::Other(format!("bad address from device: {e}"))
+    }
 }

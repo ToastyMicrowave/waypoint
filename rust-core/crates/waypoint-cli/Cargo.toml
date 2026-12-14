@@ -15,3 +15,8 @@ tracing.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
+
+# iOS 27 RemotePairing experiments, kept separate from `waypoint` while they settle.
+[[bin]]
+name = "waypoint-rp"
+path = "src/bin/waypoint-rp.rs"

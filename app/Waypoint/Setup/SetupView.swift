@@ -23,6 +23,10 @@ struct SetupView: View {
         NavigationStack {
             Form {
                 Section {
+                    if AppFiles.hasRPPairingFile {
+                        Label("RemotePairing identity imported (iOS 27 route)", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(.green)
+                    }
                     Label(hasPairing ? "Pairing file imported" : "No pairing file",
                           systemImage: hasPairing ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(hasPairing ? .green : .orange)

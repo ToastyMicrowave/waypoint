@@ -29,6 +29,9 @@ use idevice::{
     rsd::RsdHandshake,
     services::simulate_location::LocationSimulationService,
 };
+use std::net::IpAddr;
+
+use idevice::remote_pairing::RpPairingFile;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
 
@@ -87,8 +90,16 @@ enum Task {
     Thread(std::thread::JoinHandle<()>),
 }
 
+/// Where the DVT connection's tunnel comes from.
+enum DvtSource {
+    /// lockdown session → CoreDeviceProxy (USB / Wi-Fi from a Mac; iOS 17 to 26 on-device).
+    Lockdown(Box<dyn IdeviceProvider>),
+    /// RemotePairing (iOS 27 on-device, where lockdown sessions over the loopback fail).
+    RemotePairing { addr: IpAddr, pairing: RpPairingFile },
+}
+
 fn spawn_dvt_thread(
-    provider: Box<dyn IdeviceProvider>,
+    source: DvtSource,
     rx: mpsc::Receiver<Cmd>,
     ready: oneshot::Sender<Result<()>>,
 ) -> Result<Task> {
@@ -97,7 +108,7 @@ fn spawn_dvt_thread(
         .build()?;
     let handle = std::thread::Builder::new()
         .name("waypoint-dvt".into())
-        .spawn(move || rt.block_on(dvt_actor(provider, rx, ready)))?;
+        .spawn(move || rt.block_on(dvt_actor(source, rx, ready)))?;
     Ok(Task::Thread(handle))
 }
 
@@ -108,10 +119,19 @@ impl LocationSession {
         let (ready_tx, ready_rx) = oneshot::channel();
         let task = match transport {
             Transport::Legacy => Task::Tokio(tokio::spawn(legacy_actor(provider, rx, ready_tx))),
-            Transport::Dvt => spawn_dvt_thread(provider, rx, ready_tx)?,
+            Transport::Dvt => spawn_dvt_thread(DvtSource::Lockdown(provider), rx, ready_tx)?,
         };
         ready_rx.await.map_err(|_| Error::SessionClosed)??;
         Ok(Self { tx, transport, task })
+    }
+
+    /// iOS 27 on-device: open the DVT session through a RemotePairing tunnel.
+    pub async fn open_remote_pairing(addr: IpAddr, pairing: RpPairingFile) -> Result<Self> {
+        let (tx, rx) = mpsc::channel(8);
+        let (ready_tx, ready_rx) = oneshot::channel();
+        let task = spawn_dvt_thread(DvtSource::RemotePairing { addr, pairing }, rx, ready_tx)?;
+        ready_rx.await.map_err(|_| Error::SessionClosed)??;
+        Ok(Self { tx, transport: Transport::Dvt, task })
     }
 
     pub fn transport(&self) -> Transport {
@@ -193,26 +213,35 @@ async fn legacy_actor(
 }
 
 async fn dvt_actor(
-    provider: Box<dyn IdeviceProvider>,
+    source: DvtSource,
     mut rx: mpsc::Receiver<Cmd>,
     ready: oneshot::Sender<Result<()>>,
 ) {
     // Everything below borrows from the locals of this function, which is why the
     // connection lives on its own task instead of in the LocationSession struct.
     let setup = async {
-        let proxy = CoreDeviceProxy::connect(&*provider).await?;
-        let rsd_port = proxy.tunnel_info().server_rsd_port;
-        debug!("CoreDeviceProxy tunnel up, RSD port {rsd_port}");
-        let mut adapter = proxy.create_software_tunnel()?.to_async_handle();
-        let stream = adapter.connect(rsd_port).await?;
-        let mut handshake = RsdHandshake::new(stream).await?;
+        let (mut adapter, mut handshake, control) = match source {
+            DvtSource::Lockdown(provider) => {
+                let proxy = CoreDeviceProxy::connect(&*provider).await?;
+                let rsd_port = proxy.tunnel_info().server_rsd_port;
+                debug!("CoreDeviceProxy tunnel up, RSD port {rsd_port}");
+                let mut adapter = proxy.create_software_tunnel()?.to_async_handle();
+                let stream = adapter.connect(rsd_port).await?;
+                let handshake = RsdHandshake::new(stream).await?;
+                (adapter, handshake, None)
+            }
+            DvtSource::RemotePairing { addr, mut pairing } => {
+                let t = crate::rp::open_tunnel(addr, &mut pairing).await?;
+                (t.adapter, t.handshake, Some(t.control))
+            }
+        };
         let mut rs = RemoteServerClient::connect_rsd(&mut adapter, &mut handshake).await?;
         // The remote server sends a capabilities message on channel 0 first; it must be
         // drained before opening channels (same as idevice's tool).
         rs.read_message(0).await?;
-        Ok::<_, Error>((adapter, rs))
+        Ok::<_, Error>((adapter, rs, control))
     };
-    let (_adapter, mut rs) = match setup.await {
+    let (_adapter, mut rs, _control) = match setup.await {
         Ok(v) => v,
         Err(e) => {
             let _ = ready.send(Err(e));

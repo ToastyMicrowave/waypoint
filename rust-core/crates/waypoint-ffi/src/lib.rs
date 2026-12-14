@@ -427,3 +427,94 @@ pub unsafe extern "C" fn wp_string_free(s: *mut c_char) {
 pub extern "C" fn wp_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
 }
+
+// ---------------------------------------------------------------------------------
+// RemotePairing (iOS 27 on-device). `rp_file` is the RemotePairing identity made on
+// the Mac with `waypoint-rp pair`. These don't touch lockdown at all, because iOS 27
+// refuses lockdown sessions that come in through the loopback VPN.
+
+unsafe fn rp_args(
+    host: *const c_char,
+    rp_file: *const c_char,
+) -> Result<(IpAddr, PathBuf), (i32, String)> {
+    let host = unsafe { cstr(host) }.ok_or_else(|| arg_err("host"))?;
+    let addr: IpAddr = host.parse().map_err(|_| arg_err("host is not an IP address"))?;
+    let p = unsafe { cstr(rp_file) }.ok_or_else(|| arg_err("rp pairing file path"))?;
+    Ok((addr, PathBuf::from(p)))
+}
+
+/// `*json_out` = `{"version":"27.2.1","ddi":"com.apple.MobileAsset.DDI 27.2.52.0"|null}`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_rp_probe(
+    host: *const c_char,
+    rp_file: *const c_char,
+    json_out: *mut *mut c_char,
+    err_out: *mut *mut c_char,
+) -> i32 {
+    guard(err_out, || {
+        if json_out.is_null() {
+            return Err(arg_err("json_out"));
+        }
+        let (addr, path) = unsafe { rp_args(host, rp_file)? };
+        let json = timed(CONNECT_TIMEOUT, "RemotePairing probe", async {
+            let mut rpf = waypoint_core::rp::read_pairing(&path).await?;
+            let mut t = waypoint_core::rp::open_tunnel(addr, &mut rpf).await?;
+            let (v, ddi) = waypoint_core::rp::status(&mut t).await?;
+            Ok(format!(
+                "{{\"version\":{},\"ddi\":{}}}",
+                json_str(v.as_deref()),
+                json_str(ddi.as_deref())
+            ))
+        })?;
+        unsafe { *json_out = CString::new(json).unwrap_or_default().into_raw() };
+        Ok(WP_OK)
+    })
+}
+
+/// 0 already mounted, 1 mounted now, negative on error. `ddi_dir` = Restore dir contents.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_rp_ensure_ddi(
+    host: *const c_char,
+    rp_file: *const c_char,
+    ddi_dir: *const c_char,
+    err_out: *mut *mut c_char,
+) -> i32 {
+    guard(err_out, || {
+        let (addr, path) = unsafe { rp_args(host, rp_file)? };
+        let dir = unsafe { cstr(ddi_dir) }.map(PathBuf::from);
+        timed(DDI_TIMEOUT, "DDI mount", async {
+            let mut rpf = waypoint_core::rp::read_pairing(&path).await?;
+            let mut t = waypoint_core::rp::open_tunnel(addr, &mut rpf).await?;
+            if waypoint_core::rp::status(&mut t).await?.1.is_some() {
+                return Ok(0);
+            }
+            let Some(dir) = dir else { return Ok(WP_ERR_DDI_MISSING) };
+            let installed = waypoint_core::rp::install_ddi(&mut t, &dir).await?;
+            tracing::info!("installed DDI {installed}");
+            Ok(1)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_rp_session_open(
+    host: *const c_char,
+    rp_file: *const c_char,
+    code_out: *mut i32,
+    err_out: *mut *mut c_char,
+) -> *mut WpSession {
+    let mut out: *mut WpSession = std::ptr::null_mut();
+    let code = guard(err_out, || {
+        let (addr, path) = unsafe { rp_args(host, rp_file)? };
+        let session = timed(CONNECT_TIMEOUT, "connecting", async {
+            let rpf = waypoint_core::rp::read_pairing(&path).await?;
+            LocationSession::open_remote_pairing(addr, rpf).await
+        })?;
+        out = Box::into_raw(Box::new(WpSession { inner: Mutex::new(Some(session)) }));
+        Ok(WP_OK)
+    });
+    if !code_out.is_null() {
+        unsafe { *code_out = code };
+    }
+    out
+}

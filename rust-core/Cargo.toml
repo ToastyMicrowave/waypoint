@@ -20,6 +20,7 @@ idevice = { version = "=0.1.68", default-features = false, features = [
     "mobile_image_mounter",
     "tss",
     "cryptexd",
+    "remote_pairing",
 ] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "fs"] }
 thiserror = "2"

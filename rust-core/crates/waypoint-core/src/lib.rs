@@ -16,5 +16,6 @@ pub mod ddi;
 pub mod device;
 pub mod error;
 pub mod location;
+pub mod rp;
 
 pub use error::{Error, Result};
