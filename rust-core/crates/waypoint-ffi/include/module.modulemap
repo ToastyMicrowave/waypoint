@@ -1,0 +1,4 @@
+module WaypointCore {
+    header "waypoint.h"
+    export *
+}

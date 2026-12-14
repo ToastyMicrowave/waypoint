@@ -2,8 +2,7 @@ import SwiftUI
 
 @main
 struct WaypointApp: App {
-    // Swap StubLocationService for the Rust-backed implementation in phase 3.
-    @State private var model = AppModel(service: StubLocationService())
+    @State private var model = AppModel(service: RustLocationService(endpoint: AppFiles.endpoint))
 
     var body: some Scene {
         WindowGroup {

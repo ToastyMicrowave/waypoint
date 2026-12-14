@@ -1,0 +1,62 @@
+// C interface to waypoint-core. Mirrors crates/waypoint-ffi/src/lib.rs; keep in sync.
+//
+// Every function BLOCKS until the device answers (seconds for wp_session_open).
+// Never call them on the main thread.
+//
+// Strings returned through *_out parameters are owned by the caller: free them with
+// wp_string_free. Return codes: WP_OK (0) or one of the negative WP_ERR_* values.
+#ifndef WAYPOINT_H
+#define WAYPOINT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WP_OK 0
+#define WP_ERR -1
+#define WP_ERR_ARG -2
+#define WP_ERR_PANIC -3
+#define WP_ERR_CLOSED -4
+#define WP_ERR_DEV_MODE_OFF -5
+#define WP_ERR_DDI_MISSING -6
+
+typedef struct WpCoordinate {
+    double latitude;
+    double longitude;
+} WpCoordinate;
+
+typedef struct WpSession WpSession;
+
+// level: 1 error, 2 warn, 3 info, 4 debug, 5 trace
+typedef void (*WpLogCallback)(int32_t level, const char *message);
+
+int32_t wp_set_log_callback(WpLogCallback cb, int32_t max_level);
+
+// host: an IP string, e.g. "10.7.0.1" for the loopback VPN.
+// pairing_file: path to the .mobiledevicepairing / plist pair record.
+int32_t wp_probe(const char *host, const char *pairing_file,
+                 char **json_out, char **err_out);
+
+// ddi_dir: directory with the DDI files, or NULL to only check.
+// Returns 0 already mounted, 1 mounted now, or a negative code.
+int32_t wp_ensure_ddi(const char *host, const char *pairing_file,
+                      const char *ddi_dir, char **err_out);
+
+WpSession *wp_session_open(const char *host, const char *pairing_file,
+                           int32_t *code_out, char **err_out);
+int32_t wp_session_set(const WpSession *session, WpCoordinate coordinate, char **err_out);
+int32_t wp_session_clear(const WpSession *session, char **err_out);
+bool wp_session_is_closed(const WpSession *session);
+void wp_session_free(WpSession *session);
+
+void wp_string_free(char *s);
+const char *wp_version(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

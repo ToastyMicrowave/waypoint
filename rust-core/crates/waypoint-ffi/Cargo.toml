@@ -1,0 +1,18 @@
+[package]
+name = "waypoint-ffi"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "C ABI over waypoint-core, built as a static library for the iOS app."
+
+[lib]
+name = "waypoint_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# No usbmuxd (there is none on the phone) and no network DDI download: on-device the
+# DDI comes from files the app ships or imports.
+waypoint-core = { path = "../waypoint-core", default-features = false }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

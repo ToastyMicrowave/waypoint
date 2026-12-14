@@ -9,6 +9,10 @@ targets:
     type: application
     platform: iOS
     sources: [Waypoint]
+    dependencies:
+      # Built by rust-core/scripts/build-xcframework.sh. Static library: link, don't embed.
+      - framework: Frameworks/WaypointCore.xcframework
+        embed: false
     info:
       path: Waypoint/Info.plist
       properties:
@@ -24,4 +28,6 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+        # The Rust slice is arm64-only; no Intel simulators.
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         DEVELOPMENT_TEAM:    

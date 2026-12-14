@@ -1,0 +1,185 @@
+import Foundation
+import os
+import WaypointCore
+
+/// `LocationSimulating` backed by the Rust core (`WaypointCore.xcframework`).
+///
+/// Every `wp_*` call blocks until the phone answers, so they all run on one private
+/// serial queue and are bridged to async with continuations. Serial matters: it means
+/// the session pointer is only ever touched from that queue, so no locks on this side.
+final class RustLocationService: LocationSimulating, @unchecked Sendable {
+    let events: AsyncStream<SessionEvent>
+    private let continuation: AsyncStream<SessionEvent>.Continuation
+
+    private let queue = DispatchQueue(label: "waypoint.rust", qos: .userInitiated)
+    private let endpoint: @Sendable () throws -> DeviceEndpoint
+    /// Only touched on `queue`.
+    private var session: OpaquePointer?
+    private var watchdog: DispatchSourceTimer?
+
+    /// `endpoint` is read at every (re)connect, so importing a new pairing file or
+    /// changing the address takes effect on the next Start without recreating this.
+    init(endpoint: @escaping @Sendable () throws -> DeviceEndpoint) {
+        self.endpoint = endpoint
+        (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
+        RustLog.install()
+    }
+
+    func setLocation(_ coordinate: Coordinate) async throws {
+        try await run {
+            try self.openIfNeeded()
+            do {
+                try self.sendSet(coordinate)
+            } catch LocationSimulationError.backend(code: WP_ERR_CLOSED, _) {
+                // The connection died since the last call (VPN blip, phone slept).
+                // One transparent reconnect; a second failure goes to the UI.
+                self.closeSession()
+                try self.openIfNeeded()
+                try self.sendSet(coordinate)
+            }
+        }
+    }
+
+    func clearLocation() async throws {
+        try await run {
+            guard let s = self.session else { return }
+            defer { self.closeSession() }
+            var err: UnsafeMutablePointer<CChar>?
+            let code = wp_session_clear(s, &err)
+            // If the connection is already gone the phone has reverted anyway.
+            if code != WP_OK && code != WP_ERR_CLOSED {
+                throw Self.error(code, err)
+            }
+            wp_string_free(err)
+        }
+    }
+
+    /// One-shot device check, for the Setup screen.
+    func probe() async throws -> String {
+        try await run {
+            let ep = try self.endpoint()
+            var json: UnsafeMutablePointer<CChar>?
+            var err: UnsafeMutablePointer<CChar>?
+            let code = wp_probe(ep.host, ep.pairingFile.path, &json, &err)
+            guard code == WP_OK, let json else { throw Self.error(code, err) }
+            defer { wp_string_free(json) }
+            return String(cString: json)
+        }
+    }
+
+    /// Mount the DDI from `ep.ddiDirectory` if it is not mounted. Returns true if it
+    /// had to mount.
+    func ensureDDI() async throws -> Bool {
+        try await run {
+            let ep = try self.endpoint()
+            var err: UnsafeMutablePointer<CChar>?
+            let code = wp_ensure_ddi(ep.host, ep.pairingFile.path, ep.ddiDirectory?.path, &err)
+            guard code >= 0 else { throw Self.error(code, err) }
+            return code == 1
+        }
+    }
+
+    // MARK: - queue-only helpers
+
+    private func openIfNeeded() throws {
+        if let s = session, !wp_session_is_closed(s) { return }
+        closeSession()
+        let ep = try endpoint()
+        var code: Int32 = 0
+        var err: UnsafeMutablePointer<CChar>?
+        let started = Date()
+        guard let s = wp_session_open(ep.host, ep.pairingFile.path, &code, &err) else {
+            throw Self.error(code, err)
+        }
+        Logger.rust.info("session open in \(Date().timeIntervalSince(started), format: .fixed(precision: 2)) s")
+        session = s
+        startWatchdog()
+    }
+
+    private func sendSet(_ c: Coordinate) throws {
+        guard let s = session else { throw LocationSimulationError.notConnected }
+        var err: UnsafeMutablePointer<CChar>?
+        let code = wp_session_set(s, WpCoordinate(latitude: c.latitude, longitude: c.longitude), &err)
+        guard code == WP_OK else { throw Self.error(code, err) }
+    }
+
+    private func closeSession() {
+        watchdog?.cancel()
+        watchdog = nil
+        if let s = session {
+            session = nil
+            wp_session_free(s)
+        }
+    }
+
+    /// The Rust side re-sends the location every 5 s and ends the session if that
+    /// fails. Poll for that here so the UI stops saying "Simulating" when it isn't.
+    private func startWatchdog() {
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 2, repeating: 2)
+        t.setEventHandler { [weak self] in
+            guard let self, let s = self.session, wp_session_is_closed(s) else { return }
+            self.closeSession()
+            self.continuation.yield(.dropped(reason: "the connection to the phone's developer services closed"))
+        }
+        t.resume()
+        watchdog = t
+    }
+
+    private func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { cont in
+            queue.async {
+                cont.resume(with: Result { try work() })
+            }
+        }
+    }
+
+    private static func error(_ code: Int32, _ err: UnsafeMutablePointer<CChar>?) -> Error {
+        let message = err.map { String(cString: $0) } ?? "unknown error"
+        wp_string_free(err)
+        switch code {
+        case WP_ERR_DEV_MODE_OFF:
+            return LocationSimulationError.backend(code: code, message: "Developer Mode is off. Settings > Privacy & Security > Developer Mode, then reboot.")
+        default:
+            return LocationSimulationError.backend(code: code, message: message)
+        }
+    }
+}
+
+/// Where the phone's own lockdownd is, and the files needed to talk to it.
+struct DeviceEndpoint: Sendable {
+    /// LocalDevVPN / StikDebug loopback address.
+    static let loopbackHost = "10.7.0.1"
+
+    var host: String = loopbackHost
+    var pairingFile: URL
+    var ddiDirectory: URL?
+}
+
+enum RustLog {
+    static func install() {
+        _ = once
+    }
+
+    private static let once: Void = {
+        #if DEBUG
+        let level: Int32 = 4
+        #else
+        let level: Int32 = 3
+        #endif
+        _ = wp_set_log_callback({ level, msg in
+            guard let msg else { return }
+            let s = String(cString: msg)
+            switch level {
+            case 1: Logger.rust.error("\(s, privacy: .public)")
+            case 2: Logger.rust.warning("\(s, privacy: .public)")
+            case 3: Logger.rust.info("\(s, privacy: .public)")
+            default: Logger.rust.debug("\(s, privacy: .public)")
+            }
+        }, level)
+    }()
+}
+
+extension Logger {
+    static let rust = Logger(subsystem: "com.example.waypoint", category: "rust")
+}
