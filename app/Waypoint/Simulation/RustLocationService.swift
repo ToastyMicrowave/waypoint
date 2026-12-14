@@ -214,5 +214,5 @@ enum RustLog {
 }
 
 extension Logger {
-    static let rust = Logger(subsystem: "com.example.waypoint", category: "rust")
+    static let rust = Logger(subsystem: Bundle.main.bundleIdentifier ?? "waypoint", category: "rust")
 }

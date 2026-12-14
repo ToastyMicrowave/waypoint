@@ -3,7 +3,7 @@ name: Waypoint
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "17.0"                                # MapReader / CLBackgroundActivitySession need 17+; your phone is on 27.2.1
+    iOS: "17.0"                                # MapReader / CLBackgroundActivitySession need 17+; tested on 27.2.1
 targets:
   Waypoint:
     type: application
@@ -29,12 +29,15 @@ targets:
         NSLocationWhenInUseUsageDescription: "Waypoint uses location to stay running in the background so the simulated location keeps holding."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Waypoint needs Always access so the simulated location keeps holding while the app is in the background."
         UIBackgroundModes: [location]
+    # Team and bundle id come from Config/Local.xcconfig (git-ignored).
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.waypoint
+        PRODUCT_BUNDLE_IDENTIFIER: $(WAYPOINT_BUNDLE_ID)
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         # The Rust slice is arm64-only; no Intel simulators.
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-        DEVELOPMENT_TEAM:    

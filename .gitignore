@@ -12,3 +12,17 @@ build/
 *.plist.pairing
 .DS_Store
 app/Resources/DDI/
+# Personal signing (team id, bundle id). See app/Config/Local.xcconfig.example
+app/Config/Local.xcconfig
+# RemotePairing identities and WireGuard configs hold private keys
+*rp-pairing*.plist
+waypoint-rp*.plist
+*.conf
+# Apple's disk images (copyrighted, large)
+*.dmg
+*.dmg.signature
+*.dmg.trustcache
+BuildManifest.plist
+# Crash logs and app logs can contain device identifiers
+*.ips
+autotest.log

@@ -1,0 +1,12 @@
+// Signing defaults. Put your own values in Config/Local.xcconfig (git-ignored):
+//
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   WAYPOINT_BUNDLE_ID = com.yourname.waypoint
+//
+// Find your team ID in Xcode > Settings > Accounts, or with
+//   security find-certificate -c "Apple Development" -p | openssl x509 -noout -subject
+// (the OU= field).
+DEVELOPMENT_TEAM =
+WAYPOINT_BUNDLE_ID = com.example.waypoint
+
+#include? "Local.xcconfig"

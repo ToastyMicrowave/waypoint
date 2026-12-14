@@ -1,29 +1,24 @@
-# Waypoint app shell (phase 2)
+# Waypoint app
 
-SwiftUI + MapKit UI with a stubbed location backend. No device services yet.
+SwiftUI + MapKit front end. The device work happens in `rust-core` (linked as `Frameworks/WaypointCore.xcframework`).
+See the [top-level README](../README.md) for setup.
 
 ## Build
-    brew install xcodegen
-    cd app && xcodegen generate && open Waypoint.xcodeproj
-Set your Team in Signing & Capabilities, pick your iPhone or a simulator, Run.
+    ../rust-core/scripts/build-xcframework.sh
+    cp Config/Local.xcconfig.example Config/Local.xcconfig   # your team id + bundle id
+    xcodegen generate && open Waypoint.xcodeproj
 
 ## Layout
-- `App/` – entry point, `AppModel` (pin, status, Start/Stop logic)
-- `Map/` – map view (tap to pin), bottom control panel
-- `Search/` – place autocomplete; also accepts a pasted `lat, lon`
-- `Simulation/` – `Coordinate`, `LocationSimulating` protocol, `StubLocationService`
+- `App/`: entry point, `AppModel` (pin, status, start/stop, routes, reconnect), `AppFiles` (pairing files, paths)
+- `Map/`: map view (tap to pin), control panel, route controls
+- `Search/`: place autocomplete; also accepts a pasted `lat, lon`
+- `Places/`, `Routes/`: saved places, GPX parsing and playback
+- `Intents/`: App Intents for Shortcuts
+- `Setup/`: pairing import, loopback/WireGuard setup, connection test, logs
+- `Simulation/`: `RustLocationService` (FFI), `Loopback` (WireGuard keys and config), `BackgroundKeeper`
 
-## Phase 3 hook
-Write `RustLocationService: LocationSimulating` that calls the C FFI, and swap it
-in `WaypointApp.swift`. Nothing else in the UI should need to change.
+## Developer self-test
+Launch with `-autotest YES`. The app probes, checks the DDI, sets a location for 20 s, stops, and writes
+`Library/Application Support/autotest.log` to its container:
 
-## Background keep-alive
-The simulated location only holds while the DVT connection is open (measured on
-iOS 27.2.1), so the app must keep running. `BackgroundKeeper` runs continuous
-location updates plus a `CLBackgroundActivitySession` while a simulation is active.
-Permission flow: When In Use on launch, upgrade prompt to Always on first Start.
-
-## Guesses to confirm
-- iOS 17 minimum (needed for `MapReader`, `CLBackgroundActivitySession`); target phone runs 27.2.1
-- Bundle ID `com.toastymicrowave.waypoint`
-- Portrait-only iPhone
+    xcrun devicectl device process launch --terminate-existing --device <UDID> <bundle id> -- -autotest YES
