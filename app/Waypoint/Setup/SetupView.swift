@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import WaypointCore
 
 /// One-time setup: pairing file, VPN, DDI, and a connection test.
 struct SetupView: View {
@@ -80,6 +81,9 @@ struct SetupView: View {
                         }
                     }
                     .disabled(checking || !hasPairing || model.diagnostics == nil)
+                    if checking, !stage.isEmpty {
+                        Text(stage).font(.footnote).foregroundStyle(.secondary)
+                    }
                     switch result {
                     case .ok(let s):
                         Text(s).font(.footnote.monospaced()).foregroundStyle(.green)
@@ -92,6 +96,22 @@ struct SetupView: View {
                     Text("3. Check")
                 } footer: {
                     Text("After each reboot the phone needs the Developer Disk Image mounted again. Waypoint does that by itself on Start (it needs internet once for Apple's signing server).")
+                }
+
+                Section("Diagnostics") {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let st = wp_loopback_stats()
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("WireGuard → Waypoint datagrams: \(st.datagrams)")
+                            Text("Handshakes answered: \(st.handshakes)")
+                            Text("Packets reflected: \(st.reflected)")
+                            Text("Errors: \(st.errors)")
+                                .foregroundStyle(st.errors > 0 ? .red : .primary)
+                            Text("Device address: \(AppFiles.host)")
+                        }
+                        .font(.footnote.monospaced())
+                    }
+                    NavigationLink("Log") { LogView() }
                 }
             }
             .navigationTitle("Setup")
@@ -112,16 +132,45 @@ struct SetupView: View {
         }
     }
 
+    @State private var stage = ""
+
+    /// Probe first (15 s timeout): proves the loopback reaches lockdownd. Only then
+    /// try the DDI, which can legitimately take a minute (upload + Apple signing).
     private func check() async {
         guard let d = model.diagnostics else { return }
         checking = true
-        defer { checking = false }
+        result = nil
+        defer { checking = false; stage = "" }
         do {
-            let mountedNow = try await d.ensureDDI()
+            stage = "Connecting to \(AppFiles.host)…"
+            LogStore.shared.append("[check] probe \(AppFiles.host)")
             let info = try await d.probe()
+            LogStore.shared.append("[check] probe ok: \(info)")
+            stage = "Connected. Checking / mounting DDI (can take a minute)…"
+            let mountedNow = try await d.ensureDDI()
+            LogStore.shared.append("[check] DDI \(mountedNow ? "mounted now" : "already mounted")")
             result = .ok((mountedNow ? "DDI mounted just now.\n" : "DDI already mounted.\n") + info)
         } catch {
-            result = .failed(error.localizedDescription)
+            LogStore.shared.append("[check] failed: \(error.localizedDescription)")
+            result = .failed("\(stage.isEmpty ? "" : "While: \(stage)\n")\(error.localizedDescription)")
+        }
+    }
+}
+
+struct LogView: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            ScrollView {
+                Text(LogStore.shared.text.isEmpty ? "(empty)" : LogStore.shared.text)
+                    .font(.caption2.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+        }
+        .navigationTitle("Log")
+        .toolbar {
+            ShareLink(item: LogStore.shared.text)
         }
     }
 }

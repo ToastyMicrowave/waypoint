@@ -22,7 +22,7 @@
 
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -32,6 +32,13 @@ use boringtun::x25519::{PublicKey, StaticSecret};
 use tracing::{debug, info, warn};
 
 const MAX_PACKET: usize = 65_536;
+
+/// Counters for the Setup screen: they show at a glance whether WireGuard is sending
+/// us anything at all, whether the handshake works, and whether packets flow.
+pub static STAT_DATAGRAMS: AtomicU64 = AtomicU64::new(0);
+pub static STAT_HANDSHAKES: AtomicU64 = AtomicU64::new(0);
+pub static STAT_REFLECTED: AtomicU64 = AtomicU64::new(0);
+pub static STAT_ERRORS: AtomicU64 = AtomicU64::new(0);
 
 pub struct Reflector {
     stop: Arc<AtomicBool>,
@@ -111,9 +118,11 @@ fn run(sock: UdpSocket, mut tunn: Tunn, stop: Arc<AtomicBool>) {
             }
         };
         peer = Some(from);
+        STAT_DATAGRAMS.fetch_add(1, Ordering::Relaxed);
 
         match tunn.decapsulate(Some(from.ip()), &inbuf[..n], &mut out) {
             TunnResult::WriteToNetwork(pkt) => {
+                STAT_HANDSHAKES.fetch_add(1, Ordering::Relaxed);
                 // Handshake response or cookie. WireGuard may have queued packets
                 // behind it: keep draining until Done.
                 let _ = sock.send_to(pkt, from);
@@ -135,6 +144,7 @@ fn run(sock: UdpSocket, mut tunn: Tunn, stop: Arc<AtomicBool>) {
                     pkt.swap(12 + i, 16 + i);
                 }
                 reflected += 1;
+                STAT_REFLECTED.fetch_add(1, Ordering::Relaxed);
                 if reflected == 1 {
                     info!("loopback: first packet reflected");
                 }
@@ -149,7 +159,10 @@ fn run(sock: UdpSocket, mut tunn: Tunn, stop: Arc<AtomicBool>) {
                 }
             }
             TunnResult::WriteToTunnelV6(..) => {} // 10.7.0.0/24 only
-            TunnResult::Err(e) => debug!("loopback decapsulate: {e:?}"),
+            TunnResult::Err(e) => {
+                STAT_ERRORS.fetch_add(1, Ordering::Relaxed);
+                warn!("loopback decapsulate: {e:?}");
+            }
             TunnResult::Done => {}
         }
     }
@@ -218,6 +231,24 @@ pub extern "C" fn wp_loopback_is_running() -> bool {
         .lock()
         .map(|g| g.as_ref().is_some_and(|r| r.is_running()))
         .unwrap_or(false)
+}
+
+#[repr(C)]
+pub struct WpLoopbackStats {
+    pub datagrams: u64,
+    pub handshakes: u64,
+    pub reflected: u64,
+    pub errors: u64,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wp_loopback_stats() -> WpLoopbackStats {
+    WpLoopbackStats {
+        datagrams: STAT_DATAGRAMS.load(Ordering::Relaxed),
+        handshakes: STAT_HANDSHAKES.load(Ordering::Relaxed),
+        reflected: STAT_REFLECTED.load(Ordering::Relaxed),
+        errors: STAT_ERRORS.load(Ordering::Relaxed),
+    }
 }
 
 #[cfg(test)]

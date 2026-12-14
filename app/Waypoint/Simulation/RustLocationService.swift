@@ -183,11 +183,12 @@ enum RustLog {
         #if DEBUG
         let level: Int32 = 4
         #else
-        let level: Int32 = 3
+        let level: Int32 = 4
         #endif
         _ = wp_set_log_callback({ level, msg in
             guard let msg else { return }
             let s = String(cString: msg)
+            LogStore.shared.append(s)
             switch level {
             case 1: Logger.rust.error("\(s, privacy: .public)")
             case 2: Logger.rust.warning("\(s, privacy: .public)")

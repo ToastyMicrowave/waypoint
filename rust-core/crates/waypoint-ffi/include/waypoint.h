@@ -59,6 +59,13 @@ int32_t wp_loopback_start(uint16_t port, const uint8_t *server_private_key,
                           const uint8_t *client_public_key);
 void wp_loopback_stop(void);
 bool wp_loopback_is_running(void);
+typedef struct WpLoopbackStats {
+    uint64_t datagrams;   // UDP datagrams received from WireGuard
+    uint64_t handshakes;  // handshake/cookie replies sent
+    uint64_t reflected;   // IP packets bounced back
+    uint64_t errors;      // decrypt/protocol errors (wrong keys show up here)
+} WpLoopbackStats;
+WpLoopbackStats wp_loopback_stats(void);
 
 void wp_string_free(char *s);
 const char *wp_version(void);
