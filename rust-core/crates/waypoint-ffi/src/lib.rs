@@ -18,6 +18,7 @@ use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use tokio::runtime::Runtime;
 use waypoint_core::{
@@ -34,6 +35,7 @@ pub const WP_ERR_PANIC: i32 = -3;
 pub const WP_ERR_CLOSED: i32 = -4;
 pub const WP_ERR_DEV_MODE_OFF: i32 = -5;
 pub const WP_ERR_DDI_MISSING: i32 = -6;
+pub const WP_ERR_TIMEOUT: i32 = -7;
 
 /// Matches Swift's `Coordinate` and C's `WpCoordinate`: two doubles, no padding.
 #[repr(C)]
@@ -47,6 +49,26 @@ pub struct WpCoordinate {
 /// threads that still hold the pointer get `WP_ERR_CLOSED` instead of a use-after-free.
 pub struct WpSession {
     inner: Mutex<Option<LocationSession>>,
+}
+
+/// Connecting to an address nothing answers on (VPN off, wrong VPN on) would otherwise
+/// hang on the OS TCP timeout, which on iOS is over a minute. These bound each call.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Mounting uploads ~17 MB over the userspace tunnel and asks Apple's TSS server.
+const DDI_TIMEOUT: Duration = Duration::from_secs(180);
+
+fn timed<T>(
+    limit: Duration,
+    what: &str,
+    fut: impl std::future::Future<Output = Result<T, Error>>,
+) -> Result<T, (i32, String)> {
+    match rt().block_on(async { tokio::time::timeout(limit, fut).await }) {
+        Ok(r) => r.map_err(core_err),
+        Err(_) => Err((
+            WP_ERR_TIMEOUT,
+            format!("{what} timed out after {} s (is the loopback VPN connected?)", limit.as_secs()),
+        )),
+    }
 }
 
 fn rt() -> &'static Runtime {
@@ -209,7 +231,7 @@ pub unsafe extern "C" fn wp_probe(
             return Err(arg_err("json_out"));
         }
         let t = unsafe { target(host, pairing_file)? };
-        let json = rt().block_on(async {
+        let json = timed(CONNECT_TIMEOUT, "probe", async {
             let p = device::provider(&t).await?;
             let info = device::probe(&*p).await?;
             let mounted = ddi::is_mounted(&*p, &info).await.unwrap_or(false);
@@ -221,7 +243,7 @@ pub unsafe extern "C" fn wp_probe(
                 mounted
             ))
         });
-        let json = json.map_err(core_err)?;
+        let json = json?;
         unsafe { *json_out = CString::new(json).unwrap_or_default().into_raw() };
         Ok(WP_OK)
     })
@@ -263,7 +285,7 @@ pub unsafe extern "C" fn wp_ensure_ddi(
     guard(err_out, || {
         let t = unsafe { target(host, pairing_file)? };
         let dir = unsafe { cstr(ddi_dir) }.map(PathBuf::from);
-        rt().block_on(async {
+        timed(DDI_TIMEOUT, "DDI mount", async {
             let p = device::provider(&t).await?;
             let info = device::probe(&*p).await?;
             let Some(dir) = dir else {
@@ -280,7 +302,6 @@ pub unsafe extern "C" fn wp_ensure_ddi(
                 MountOutcome::Mounted => 1,
             })
         })
-        .map_err(core_err)
     })
 }
 
@@ -300,16 +321,14 @@ pub unsafe extern "C" fn wp_session_open(
     let mut out: *mut WpSession = std::ptr::null_mut();
     let code = guard(err_out, || {
         let t = unsafe { target(host, pairing_file)? };
-        let session = rt()
-            .block_on(async {
-                let p = device::provider(&t).await?;
-                let info = device::probe(&*p).await?;
-                if info.developer_mode == Some(false) {
-                    return Err(Error::DeveloperModeOff);
-                }
-                LocationSession::open(p, &info).await
-            })
-            .map_err(core_err)?;
+        let session = timed(CONNECT_TIMEOUT, "connecting", async {
+            let p = device::provider(&t).await?;
+            let info = device::probe(&*p).await?;
+            if info.developer_mode == Some(false) {
+                return Err(Error::DeveloperModeOff);
+            }
+            LocationSession::open(p, &info).await
+        })?;
         out = Box::into_raw(Box::new(WpSession { inner: Mutex::new(Some(session)) }));
         Ok(WP_OK)
     });
@@ -344,7 +363,11 @@ pub unsafe extern "C" fn wp_session_set(
 ) -> i32 {
     guard(err_out, || {
         let c = Coordinate::new(coordinate.latitude, coordinate.longitude).map_err(core_err)?;
-        with_session(session, |s| rt().block_on(s.set(c)))
+        with_session(session, |s| {
+            rt().block_on(async {
+                tokio::time::timeout(CONNECT_TIMEOUT, s.set(c)).await.unwrap_or(Err(Error::SessionClosed))
+            })
+        })
     })
 }
 
@@ -354,7 +377,13 @@ pub unsafe extern "C" fn wp_session_clear(
     session: *const WpSession,
     err_out: *mut *mut c_char,
 ) -> i32 {
-    guard(err_out, || with_session(session, |s| rt().block_on(s.clear())))
+    guard(err_out, || {
+        with_session(session, |s| {
+            rt().block_on(async {
+                tokio::time::timeout(CONNECT_TIMEOUT, s.clear()).await.unwrap_or(Err(Error::SessionClosed))
+            })
+        })
+    })
 }
 
 /// True once the connection has died (keepalive failed, VPN dropped, phone locked too

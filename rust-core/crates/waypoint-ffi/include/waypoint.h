@@ -22,6 +22,7 @@ extern "C" {
 #define WP_ERR_CLOSED -4
 #define WP_ERR_DEV_MODE_OFF -5
 #define WP_ERR_DDI_MISSING -6
+#define WP_ERR_TIMEOUT -7
 
 typedef struct WpCoordinate {
     double latitude;

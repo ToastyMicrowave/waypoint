@@ -47,6 +47,20 @@ enum AppFiles {
         try url.setResourceValues(values)
     }
 
+    /// Where lockdownd is reached. Default: the LocalDevVPN loopback address.
+    /// Overridable in Setup (e.g. the phone's own Wi-Fi IP, for experiments).
+    static var host: String {
+        get {
+            // Only accept a well-formed IPv4/IPv6 literal; anything else (half-typed,
+            // garbage) falls back to the loopback address instead of failing later.
+            let v = UserDefaults.standard.string(forKey: "deviceHost")?.trimmingCharacters(in: .whitespaces) ?? ""
+            var v4 = in_addr(), v6 = in6_addr()
+            let ok = inet_pton(AF_INET, v, &v4) == 1 || inet_pton(AF_INET6, v, &v6) == 1
+            return ok ? v : DeviceEndpoint.loopbackHost
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "deviceHost") }
+    }
+
     /// Re-apply backup exclusion (a file copied in by devicectl or Finder lacks it).
     static func protectPairingFile() {
         guard hasPairingFile else { return }
@@ -60,6 +74,6 @@ enum AppFiles {
         guard hasPairingFile else {
             throw LocationSimulationError.backend(code: -2, message: "No pairing file yet. Import one in Setup.")
         }
-        return DeviceEndpoint(pairingFile: pairingFile, ddiDirectory: hasDDI ? ddiDirectory : nil)
+        return DeviceEndpoint(host: host, pairingFile: pairingFile, ddiDirectory: hasDDI ? ddiDirectory : nil)
     }
 }

@@ -11,6 +11,7 @@ struct SetupView: View {
     @State private var importError: String?
     @State private var checking = false
     @State private var result: CheckResult?
+    @State private var host = AppFiles.host
 
     enum CheckResult {
         case ok(String)
@@ -37,6 +38,20 @@ struct SetupView: View {
                 Section {
                     Link("Get LocalDevVPN on the App Store",
                          destination: URL(string: "https://apps.apple.com/app/id6755608044")!)
+                    LabeledContent("Device address") {
+                        TextField(DeviceEndpoint.loopbackHost, text: $host)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled()
+                            .onSubmit { AppFiles.host = host }
+                            .onChange(of: host) { _, v in AppFiles.host = v }
+                    }
+                    if host != DeviceEndpoint.loopbackHost {
+                        Button("Use loopback (\(DeviceEndpoint.loopbackHost))") {
+                            host = DeviceEndpoint.loopbackHost
+                            AppFiles.host = host
+                        }
+                    }
                 } header: {
                     Text("2. Loopback VPN")
                 } footer: {
