@@ -167,7 +167,7 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
         wp_string_free(err)
         switch code {
         case WP_ERR where message.contains("onnection refused") || message.contains("timed out") || message.contains("No route"):
-            return LocationSimulationError.backend(code: code, message: "Can't reach the phone's developer services at \(DeviceEndpoint.loopbackHost). Is LocalDevVPN connected? (\(message))")
+            return LocationSimulationError.backend(code: code, message: "Can't reach the phone's developer services at \(DeviceEndpoint.loopbackHost). Is the WireGuard Waypoint tunnel on? If it is, toggle it off and on. (\(message))")
         case WP_ERR_DEV_MODE_OFF:
             return LocationSimulationError.backend(code: code, message: "Developer Mode is off. Settings > Privacy & Security > Developer Mode, then reboot.")
         default:

@@ -93,7 +93,9 @@ fn rand_index() -> u32 {
     t >> 8 // boringtun uses the low 8 bits itself
 }
 
-fn run(sock: UdpSocket, mut tunn: Tunn, stop: Arc<AtomicBool>) {
+fn run(mut sock: UdpSocket, mut tunn: Tunn, stop: Arc<AtomicBool>) {
+    let local = sock.local_addr().ok();
+    let mut recv_errors = 0u32;
     let mut inbuf = vec![0u8; MAX_PACKET];
     let mut out = vec![0u8; MAX_PACKET];
     let mut out2 = vec![0u8; MAX_PACKET];
@@ -102,7 +104,10 @@ fn run(sock: UdpSocket, mut tunn: Tunn, stop: Arc<AtomicBool>) {
 
     while !stop.load(Ordering::Relaxed) {
         let (n, from) = match sock.recv_from(&mut inbuf) {
-            Ok(v) => v,
+            Ok(v) => {
+                recv_errors = 0;
+                v
+            }
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
                 if let Some(p) = peer
                     && let TunnResult::WriteToNetwork(pkt) = tunn.update_timers(&mut out)
@@ -112,8 +117,36 @@ fn run(sock: UdpSocket, mut tunn: Tunn, stop: Arc<AtomicBool>) {
                 continue;
             }
             Err(e) => {
+                // iOS reclaims the sockets of a suspended app; after that every recv
+                // fails until the socket is replaced. Rebind on the same port.
+                recv_errors += 1;
                 warn!("loopback recv failed: {e}");
                 std::thread::sleep(Duration::from_millis(100));
+                if recv_errors >= 3
+                    && let Some(addr) = local
+                {
+                    drop(sock);
+                    match UdpSocket::bind(addr) {
+                        Ok(s) => {
+                            let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
+                            info!("loopback socket rebound on {addr}");
+                            sock = s;
+                            recv_errors = 0;
+                        }
+                        Err(e) => {
+                            warn!("loopback rebind failed: {e}");
+                            std::thread::sleep(Duration::from_millis(500));
+                            match UdpSocket::bind(addr) {
+                                Ok(s) => {
+                                    let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
+                                    sock = s;
+                                    recv_errors = 0;
+                                }
+                                Err(_) => break, // let wp_loopback_start make a new one
+                            }
+                        }
+                    }
+                }
                 continue;
             }
         };
