@@ -194,11 +194,10 @@ enum RustLog {
     }
 
     private static let once: Void = {
-        #if DEBUG
-        let level: Int32 = 4
-        #else
-        let level: Int32 = 4
-        #endif
+        // Info, also in Debug builds (which is what people sideload). At debug level
+        // idevice dumps RSD handshakes and TSS replies, which carry the device's UDID,
+        // ECID and signing tickets, and this log is shareable from Setup.
+        let level: Int32 = 3
         _ = wp_set_log_callback({ level, msg in
             guard let msg else { return }
             let s = String(cString: msg)

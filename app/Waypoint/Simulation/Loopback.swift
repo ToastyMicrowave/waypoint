@@ -28,13 +28,14 @@ enum Loopback {
     /// Generated once per install. They only authenticate a tunnel that never leaves
     /// the phone, so a file (excluded from backup) is enough; no Keychain needed.
     static var keys: Keys {
-        if let d = try? Data(contentsOf: keysURL), let k = try? JSONDecoder().decode(Keys.self, from: d) {
+        if let d = try? Data(contentsOf: keysURL), let k = try? JSONDecoder().decode(Keys.self, from: d),
+           k.serverPrivate.count == 32, k.clientPrivate.count == 32 {
             return k
         }
         let k = Keys(serverPrivate: Curve25519.KeyAgreement.PrivateKey().rawRepresentation,
                      clientPrivate: Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
         if let d = try? JSONEncoder().encode(k) {
-            try? d.write(to: keysURL, options: .atomic)
+            try? d.write(to: keysURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             var url = keysURL
             var v = URLResourceValues()
             v.isExcludedFromBackup = true
@@ -47,6 +48,8 @@ enum Loopback {
     @discardableResult
     static func start() -> Bool {
         let k = keys
+        // The C side reads exactly 32 bytes from each pointer.
+        guard k.serverPrivate.count == 32, k.clientPublic.count == 32 else { return false }
         let r = k.serverPrivate.withUnsafeBytes { sp in
             k.clientPublic.withUnsafeBytes { cp in
                 wp_loopback_start(port, sp.bindMemory(to: UInt8.self).baseAddress,
@@ -78,7 +81,8 @@ enum Loopback {
     /// Written to a temp file named so WireGuard shows the tunnel as "Waypoint".
     static func configFile() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "Waypoint.conf")
-        try wireGuardConfig.write(to: url, atomically: true, encoding: .utf8)
+        // Holds the tunnel's private key: encrypt it at rest while the phone is locked.
+        try Data(wireGuardConfig.utf8).write(to: url, options: [.atomic, .completeFileProtection])
         return url
     }
 }

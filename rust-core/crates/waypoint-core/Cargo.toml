@@ -3,6 +3,7 @@ name = "waypoint-core"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+publish = false
 description = "Device-side logic for Waypoint: connect, mount the DDI, set/clear simulated location."
 
 [features]

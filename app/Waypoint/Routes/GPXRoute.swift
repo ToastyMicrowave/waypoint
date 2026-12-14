@@ -48,15 +48,31 @@ struct GPXRoute: Sendable, Equatable {
     }
 
     enum ParseError: LocalizedError {
-        case noPoints
-        var errorDescription: String? { "No track, route or waypoints found in that GPX file." }
+        case noPoints, tooLarge
+        var errorDescription: String? {
+            switch self {
+            case .noPoints: "No track, route or waypoints found in that GPX file."
+            case .tooLarge: "That GPX file is too large."
+            }
+        }
     }
 
+    /// GPX files are untrusted input. Bound them so a hostile file can't exhaust memory.
+    static let maxBytes = 20 * 1024 * 1024
+    static let maxPoints = 200_000
+
     static func parse(_ data: Data, fallbackName: String) throws -> GPXRoute {
+        guard data.count <= maxBytes else { throw ParseError.tooLarge }
         let delegate = Parser()
         let p = XMLParser(data: data)
         p.delegate = delegate
-        guard p.parse() else { throw p.parserError ?? ParseError.noPoints }
+        // Never fetch external entities or DTDs (XXE). Off by default; made explicit.
+        p.shouldResolveExternalEntities = false
+        p.externalEntityResolvingPolicy = .never
+        guard p.parse() else {
+            if delegate.overflow { throw ParseError.tooLarge }
+            throw p.parserError ?? ParseError.noPoints
+        }
         let pts = !delegate.trk.isEmpty ? delegate.trk : (!delegate.rte.isEmpty ? delegate.rte : delegate.wpt)
         guard !pts.isEmpty else { throw ParseError.noPoints }
         return GPXRoute(name: delegate.name ?? fallbackName, points: pts)
@@ -65,6 +81,8 @@ struct GPXRoute: Sendable, Equatable {
     private final class Parser: NSObject, XMLParserDelegate {
         var trk: [Coordinate] = [], rte: [Coordinate] = [], wpt: [Coordinate] = []
         var name: String?
+        var overflow = false
+        private var count = 0
         private var text = ""
         private var depthInPoint = false
 
@@ -76,6 +94,8 @@ struct GPXRoute: Sendable, Equatable {
                   let lat = a["lat"].flatMap(Double.init), let lon = a["lon"].flatMap(Double.init) else { return }
             let c = Coordinate(latitude: lat, longitude: lon)
             guard c.isValid else { return }
+            count += 1
+            if count > GPXRoute.maxPoints { overflow = true; parser.abortParsing(); return }
             depthInPoint = true
             switch local {
             case "trkpt": trk.append(c)
@@ -84,7 +104,9 @@ struct GPXRoute: Sendable, Equatable {
             }
         }
 
-        func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if text.utf8.count < 4096 { text += string } // only <name> text is used
+        }
 
         func parser(_ parser: XMLParser, didEndElement el: String, namespaceURI: String?, qualifiedName: String?) {
             let local = el.split(separator: ":").last.map(String.init) ?? el

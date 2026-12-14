@@ -26,3 +26,13 @@ BuildManifest.plist
 # Crash logs and app logs can contain device identifiers
 *.ips
 autotest.log
+# Other key and credential material
+*.p12
+*.pem
+*.key
+*.mobileprovision
+*.cer
+.env
+.env.*
+/var/db/lockdown/
+*lockdown*.plist

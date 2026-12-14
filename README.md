@@ -131,8 +131,12 @@ Then run on your phone from Xcode.
 ## Security notes
 
 - Pairing records and RemotePairing identities grant developer access to the phone. They live only in the app's Application Support folder, with file protection on and excluded from backups.
-- The WireGuard keys are generated on the device with CryptoKit and never leave it. The tunnel only routes `10.7.0.1/32`, and its endpoint is `127.0.0.1`, so no traffic leaves the phone.
+- The WireGuard keys are generated on the device with CryptoKit. The only time a key leaves Waypoint is the exported tunnel config, which you import into the WireGuard app on the same phone. Don't AirDrop or post that file. The reflector listens only on `127.0.0.1`, the tunnel only routes `10.7.0.1/32`, and no traffic leaves the phone.
+- While the tunnel is on, other apps on the phone can also reach the phone's own developer services at `10.7.0.1`. They still need a pairing record to do anything, and the only copy on the phone is inside Waypoint's sandbox. Turn the tunnel off when you're not simulating.
+- Never commit or share a pairing record (`*.mobiledevicepairing`) or RemotePairing identity (`waypoint-rp*.plist`). Anyone holding one, on your network, can use your phone's developer services. If one leaks, revoke it on the phone with Settings > General > Transfer or Reset > Reset Location & Privacy, then pair again.
+- Logs are kept at info level, so they don't contain device identifiers or keys.
 - Nothing is sent to any server, apart from Apple's TSS signing server when a DDI mount is needed.
+- See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Roadmap
 
@@ -149,7 +153,9 @@ Then run on your phone from Xcode.
 - [`boringtun`](https://github.com/cloudflare/boringtun): the userspace WireGuard used by the loopback reflector.
 - The StikDebug / SideStore community, for the on-device loopback approach.
 
-For testing and development on devices you own. Spoofing your location may break the terms of some apps and services.
+## Responsible use
+
+Waypoint is for testing and development on devices you own. Faking your location can break the terms of service of apps and games, can get accounts banned, and may be illegal where location is used for safety, attendance, fraud checks or law enforcement. Don't use it to deceive other people or to get around those checks. It comes with no warranty (see the license).
 
 ## License
 

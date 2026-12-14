@@ -50,7 +50,9 @@ final class AppModel {
         Loopback.start()
         AppFiles.protectPairingFile()
         keeper.requestWhenInUse()
+        #if DEBUG
         if UserDefaults.standard.bool(forKey: "autotest") { Task { await autotest() } }
+        #endif
     }
 
     /// Back in the foreground: if we meant to be simulating but the session died

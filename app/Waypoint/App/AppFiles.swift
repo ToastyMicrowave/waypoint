@@ -73,9 +73,12 @@ enum AppFiles {
         set { UserDefaults.standard.set(newValue, forKey: "deviceHost") }
     }
 
-    /// Re-apply backup exclusion (a file copied in by devicectl or Finder lacks it).
+    /// Re-apply backup exclusion and data protection (a file copied in by devicectl or
+    /// Finder lacks them).
     static func protectPairingFile() {
         for f in [pairingFile, rpPairingFile] where FileManager.default.fileExists(atPath: f.path) {
+            try? FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: f.path)
             var url = f
             var values = URLResourceValues()
             values.isExcludedFromBackup = true

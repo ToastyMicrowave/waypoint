@@ -3,6 +3,7 @@ name = "waypoint-ffi"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+publish = false
 description = "C ABI over waypoint-core, built as a static library for the iOS app."
 
 [lib]
