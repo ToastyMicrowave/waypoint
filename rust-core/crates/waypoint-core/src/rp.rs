@@ -27,13 +27,104 @@ use idevice::{
     rsd::RsdHandshake,
     tcp::{adapter::Adapter, handle::AdapterHandle},
 };
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::time::Duration;
+
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 use tracing::{debug, info};
 
 use crate::{Error, Result};
 
-/// remotepairingd's TCP port. Same on Wi-Fi and through the loopback VPN.
+/// remotepairingd's traditional TCP port. Since iOS 26 the device may instead pick a
+/// port at boot (advertised over Bonjour as `_remotepairing._tcp`), so this is only the
+/// first guess; see [`find_port`].
 pub const RP_PORT: u16 = 49152;
+
+/// Last port that worked (0 = unknown). The app persists it between launches.
+static KNOWN_PORT: AtomicU16 = AtomicU16::new(0);
+
+pub fn set_port_hint(port: u16) {
+    KNOWN_PORT.store(port, Ordering::Relaxed);
+}
+pub fn known_port() -> u16 {
+    KNOWN_PORT.load(Ordering::Relaxed)
+}
+
+/// Does `port` speak RPPairing? Connect and run the plain-text handshake.
+async fn is_rp_port(addr: IpAddr, port: u16) -> bool {
+    let check = async {
+        let tcp = TcpStream::connect((addr, port)).await.ok()?;
+        let mut c = RemotePairingClient::new(RpPairingSocket::new(tcp), HOST_NAME);
+        c.attempt_pair_verify().await.ok()
+    };
+    matches!(timeout(Duration::from_secs(3), check).await, Ok(Some(_)))
+}
+
+/// Find remotepairingd's port: the remembered one, then 49152, then a scan of the
+/// dynamic range (49152 to 65535). Open ports are confirmed with an RPPairing
+/// handshake, because lockdownd (62078) and others are open too.
+///
+/// The scan is slow-ish (iOS rate-limits RSTs from closed ports, so some connects
+/// have to time out), roughly 20 to 60 s, and runs once; the result is remembered.
+pub async fn find_port(addr: IpAddr) -> Result<u16> {
+    for p in [known_port(), RP_PORT] {
+        if p != 0 && is_rp_port(addr, p).await {
+            set_port_hint(p);
+            return Ok(p);
+        }
+    }
+    // lockdownd's port is always open. If even that doesn't answer, the loopback
+    // isn't working, and a scan would only burn a minute on timeouts.
+    if !matches!(
+        timeout(Duration::from_secs(4), TcpStream::connect((addr, 62078))).await,
+        Ok(Ok(_))
+    ) {
+        return Err(Error::NoDevice(format!(
+            ": nothing answers at {addr}. Is the WireGuard Waypoint tunnel on?"
+        )));
+    }
+    info!("RemotePairing is not on {RP_PORT}; scanning the phone's ports");
+    let started = std::time::Instant::now();
+    let mut open = Vec::new();
+    let mut set = tokio::task::JoinSet::new();
+    let mut next: u32 = 49153;
+    const PARALLEL: usize = 384;
+    loop {
+        while set.len() < PARALLEL && next <= 65535 {
+            let port = next as u16;
+            next += 1;
+            if port == 62078 {
+                continue; // lockdownd
+            }
+            set.spawn(async move {
+                let ok = matches!(
+                    timeout(Duration::from_millis(900), TcpStream::connect((addr, port))).await,
+                    Ok(Ok(_))
+                );
+                (port, ok)
+            });
+        }
+        match set.join_next().await {
+            Some(Ok((port, true))) => open.push(port),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    info!("port scan took {:.1} s, open: {open:?}", started.elapsed().as_secs_f64());
+    for p in open {
+        if is_rp_port(addr, p).await {
+            info!("RemotePairing found on port {p}");
+            set_port_hint(p);
+            return Ok(p);
+        }
+    }
+    Err(Error::NoDevice(
+        ": the phone isn't offering RemotePairing on any port right now. \
+         If Wi-Fi is off, turn it on (it doesn't need to be connected to a network)"
+            .into(),
+    ))
+}
 /// How this host introduces itself to the phone. Also seeds the pairing identifier.
 pub const HOST_NAME: &str = "Waypoint";
 
@@ -64,7 +155,14 @@ pub struct RpTunnel {
 
 /// Steps 1 to 5 above. `addr` is 10.7.0.1 on-device, or the phone's Wi-Fi IP from a Mac.
 pub async fn open_tunnel(addr: IpAddr, rp: &mut RpPairingFile) -> Result<RpTunnel> {
-    let tcp = TcpStream::connect((addr, RP_PORT)).await?;
+    let rp_port = find_port(addr).await?;
+    let tcp = match TcpStream::connect((addr, rp_port)).await {
+        Ok(t) => t,
+        Err(e) => {
+            set_port_hint(0);
+            return Err(e.into());
+        }
+    };
     let mut client = RemotePairingClient::new(RpPairingSocket::new(tcp), HOST_NAME);
     client.attempt_pair_verify().await?;
     client.validate_pairing(rp).await.map_err(|e| {

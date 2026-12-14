@@ -22,7 +22,16 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
 
     /// `endpoint` is read at every (re)connect, so importing a new pairing file or
     /// changing the address takes effect on the next Start without recreating this.
+    /// Since iOS 26 the phone may pick its RemotePairing port at boot, and finding it
+    /// means a port scan (up to a minute). Remember the last good one across launches.
+    private static let rpPortKey = "rpPort"
+    static func rememberRPPort() {
+        let p = wp_rp_get_port()
+        if p != 0 { UserDefaults.standard.set(Int(p), forKey: rpPortKey) }
+    }
+
     init(endpoint: @escaping @Sendable () throws -> DeviceEndpoint) {
+        wp_rp_set_port(UInt16(clamping: UserDefaults.standard.integer(forKey: Self.rpPortKey)))
         self.endpoint = endpoint
         (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
         RustLog.install()
@@ -67,6 +76,7 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
                 ?? wp_probe(ep.host, ep.pairingFile.path, &json, &err)
             guard code == WP_OK, let json else { throw Self.error(code, err) }
             defer { wp_string_free(json) }
+            Self.rememberRPPort()
             return String(cString: json)
         }
     }
@@ -103,6 +113,7 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
             ddiChecked = false
             throw Self.error(code, err)
         }
+        Self.rememberRPPort()
         Logger.rust.info("session open in \(Date().timeIntervalSince(started), format: .fixed(precision: 2)) s")
         session = s
         startWatchdog()

@@ -57,6 +57,8 @@ pub struct WpSession {
 /// hang on the OS TCP timeout, which on iOS is over a minute. These bound each call.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Mounting uploads ~17 MB over the userspace tunnel and asks Apple's TSS server.
+/// RemotePairing connects may include a one-off port scan (see `rp::find_port`).
+const RP_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 const DDI_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Stack for the thread that drives each call. idevice's connection futures are big
@@ -477,7 +479,7 @@ pub unsafe extern "C" fn wp_rp_probe(
             return Err(arg_err("json_out"));
         }
         let (addr, path) = unsafe { rp_args(host, rp_file)? };
-        let json = timed(CONNECT_TIMEOUT, "RemotePairing probe", move || async move {
+        let json = timed(RP_CONNECT_TIMEOUT, "RemotePairing probe", move || async move {
             let mut rpf = waypoint_core::rp::read_pairing(&path).await?;
             let mut t = waypoint_core::rp::open_tunnel(addr, &mut rpf).await?;
             let (v, ddi) = waypoint_core::rp::status(&mut t).await?;
@@ -527,7 +529,7 @@ pub unsafe extern "C" fn wp_rp_session_open(
     let mut out: *mut WpSession = std::ptr::null_mut();
     let code = guard(err_out, || {
         let (addr, path) = unsafe { rp_args(host, rp_file)? };
-        let session = timed(CONNECT_TIMEOUT, "connecting", move || async move {
+        let session = timed(RP_CONNECT_TIMEOUT, "connecting", move || async move {
             let rpf = waypoint_core::rp::read_pairing(&path).await?;
             LocationSession::open_remote_pairing(addr, rpf).await
         })?;
@@ -538,4 +540,17 @@ pub unsafe extern "C" fn wp_rp_session_open(
         unsafe { *code_out = code };
     }
     out
+}
+
+/// Remembered RemotePairing port (0 = unknown). The app stores it across launches,
+/// because since iOS 26 the port is picked by the phone at boot and finding it
+/// takes a port scan.
+#[unsafe(no_mangle)]
+pub extern "C" fn wp_rp_get_port() -> u16 {
+    waypoint_core::rp::known_port()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wp_rp_set_port(port: u16) {
+    waypoint_core::rp::set_port_hint(port)
 }

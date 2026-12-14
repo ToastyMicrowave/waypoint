@@ -73,6 +73,10 @@ int32_t wp_rp_ensure_ddi(const char *host, const char *rp_file, const char *ddi_
 WpSession *wp_rp_session_open(const char *host, const char *rp_file,
                               int32_t *code_out, char **err_out);
 
+// RemotePairing port memory (0 = unknown; the phone may pick a new port at boot).
+uint16_t wp_rp_get_port(void);
+void wp_rp_set_port(uint16_t port);
+
 void wp_string_free(char *s);
 const char *wp_version(void);
 
