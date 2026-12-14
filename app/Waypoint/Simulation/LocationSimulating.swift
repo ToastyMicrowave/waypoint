@@ -97,3 +97,11 @@ actor StubLocationService: LocationSimulating {
         }
     }
 }
+
+/// Optional extra a backend can offer for the Setup screen.
+protocol DeviceDiagnosing: Sendable {
+    /// JSON from the core: name, iOS version, developer_mode, ddi_mounted.
+    func probe() async throws -> String
+    /// Mount the DDI if needed. True if it had to mount.
+    func ensureDDI() async throws -> Bool
+}

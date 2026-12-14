@@ -8,7 +8,14 @@ targets:
   Waypoint:
     type: application
     platform: iOS
-    sources: [Waypoint]
+    sources:
+      - Waypoint
+      # Xcode's DDI, copied in by scripts/bundle-ddi.sh. Folder reference so the
+      # directory layout (Firmware/...) survives into the bundle as Waypoint.app/DDI.
+      - path: Resources/DDI
+        type: folder
+        buildPhase: resources
+        optional: true
     dependencies:
       # Built by rust-core/scripts/build-xcframework.sh. Static library: link, don't embed.
       - framework: Frameworks/WaypointCore.xcframework

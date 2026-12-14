@@ -13,7 +13,10 @@ final class AppModel {
     var camera: MapCameraPosition = .userLocation(fallback: .automatic)
     var authorization: CLAuthorizationStatus = .notDetermined
 
+    var showSetup = !AppFiles.hasPairingFile
+
     private let service: LocationSimulating
+    var diagnostics: DeviceDiagnosing? { service as? DeviceDiagnosing }
     private let keeper = BackgroundKeeper()
 
     init(service: LocationSimulating) {

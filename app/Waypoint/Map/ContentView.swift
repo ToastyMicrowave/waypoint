@@ -36,11 +36,20 @@ struct ContentView: View {
             }
         }
         .safeAreaInset(edge: .top) {
-            SearchBar(search: search) { coord, name in
-                model.dropPin(at: coord, title: name, recenter: true)
+            HStack(alignment: .top) {
+                SearchBar(search: search) { coord, name in
+                    model.dropPin(at: coord, title: name, recenter: true)
+                }
+                Button { model.showSetup = true } label: {
+                    Image(systemName: "gearshape.fill")
+                        .padding(12)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Setup")
             }
             .padding(.horizontal)
         }
+        .sheet(isPresented: $model.showSetup) { SetupView() }
         .safeAreaInset(edge: .bottom) {
             ControlPanel()
                 .padding(.horizontal)

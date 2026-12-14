@@ -7,7 +7,7 @@ import WaypointCore
 /// Every `wp_*` call blocks until the phone answers, so they all run on one private
 /// serial queue and are bridged to async with continuations. Serial matters: it means
 /// the session pointer is only ever touched from that queue, so no locks on this side.
-final class RustLocationService: LocationSimulating, @unchecked Sendable {
+final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecked Sendable {
     let events: AsyncStream<SessionEvent>
     private let continuation: AsyncStream<SessionEvent>.Continuation
 
@@ -16,6 +16,9 @@ final class RustLocationService: LocationSimulating, @unchecked Sendable {
     /// Only touched on `queue`.
     private var session: OpaquePointer?
     private var watchdog: DispatchSourceTimer?
+    /// Only touched on `queue`. The DDI stays mounted until the phone reboots, so
+    /// checking once per app launch is enough; a failed open re-checks.
+    private var ddiChecked = false
 
     /// `endpoint` is read at every (re)connect, so importing a new pairing file or
     /// changing the address takes effect on the next Start without recreating this.
@@ -75,6 +78,7 @@ final class RustLocationService: LocationSimulating, @unchecked Sendable {
             var err: UnsafeMutablePointer<CChar>?
             let code = wp_ensure_ddi(ep.host, ep.pairingFile.path, ep.ddiDirectory?.path, &err)
             guard code >= 0 else { throw Self.error(code, err) }
+            self.ddiChecked = true
             return code == 1
         }
     }
@@ -88,12 +92,24 @@ final class RustLocationService: LocationSimulating, @unchecked Sendable {
         var code: Int32 = 0
         var err: UnsafeMutablePointer<CChar>?
         let started = Date()
+        if !ddiChecked {
+            try mountDDI(ep)
+            ddiChecked = true
+        }
         guard let s = wp_session_open(ep.host, ep.pairingFile.path, &code, &err) else {
+            ddiChecked = false
             throw Self.error(code, err)
         }
         Logger.rust.info("session open in \(Date().timeIntervalSince(started), format: .fixed(precision: 2)) s")
         session = s
         startWatchdog()
+    }
+
+    private func mountDDI(_ ep: DeviceEndpoint) throws {
+        var err: UnsafeMutablePointer<CChar>?
+        let code = wp_ensure_ddi(ep.host, ep.pairingFile.path, ep.ddiDirectory?.path, &err)
+        guard code >= 0 else { throw Self.error(code, err) }
+        if code == 1 { Logger.rust.info("DDI mounted") }
     }
 
     private func sendSet(_ c: Coordinate) throws {
@@ -138,6 +154,8 @@ final class RustLocationService: LocationSimulating, @unchecked Sendable {
         let message = err.map { String(cString: $0) } ?? "unknown error"
         wp_string_free(err)
         switch code {
+        case WP_ERR where message.contains("onnection refused") || message.contains("timed out") || message.contains("No route"):
+            return LocationSimulationError.backend(code: code, message: "Can't reach the phone's developer services at \(DeviceEndpoint.loopbackHost). Is LocalDevVPN connected? (\(message))")
         case WP_ERR_DEV_MODE_OFF:
             return LocationSimulationError.backend(code: code, message: "Developer Mode is off. Settings > Privacy & Security > Developer Mode, then reboot.")
         default:

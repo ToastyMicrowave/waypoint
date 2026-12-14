@@ -11,3 +11,4 @@ build/
 *.mobiledevicepairing
 *.plist.pairing
 .DS_Store
+app/Resources/DDI/
