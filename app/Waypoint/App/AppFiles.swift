@@ -47,6 +47,15 @@ enum AppFiles {
         try url.setResourceValues(values)
     }
 
+    /// Re-apply backup exclusion (a file copied in by devicectl or Finder lacks it).
+    static func protectPairingFile() {
+        guard hasPairingFile else { return }
+        var url = pairingFile
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
     static func endpoint() throws -> DeviceEndpoint {
         guard hasPairingFile else {
             throw LocationSimulationError.backend(code: -2, message: "No pairing file yet. Import one in Setup.")

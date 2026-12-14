@@ -46,6 +46,7 @@ final class AppModel {
     }
 
     func onLaunch() {
+        AppFiles.protectPairingFile()
         keeper.requestWhenInUse()
     }
 
