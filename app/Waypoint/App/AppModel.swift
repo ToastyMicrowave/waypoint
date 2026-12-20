@@ -158,13 +158,38 @@ final class AppModel {
         status = .stopping
         do {
             try await service.clearLocation()
-            status = .idle
         } catch {
             status = .failed(error.localizedDescription)
+            await service.disconnect()
+            keeper.end()
+            return
         }
-        // Even if the clear failed, don't keep the app alive with no session to protect.
-        // The phone reverts on its own once the connection is gone.
+        if holdConnection {
+            // Stay connected (and keep running in the background) so the next Start
+            // works even after Wi-Fi is gone. iOS only accepts new developer-service
+            // connections while Wi-Fi is joined; an open one survives without it.
+            status = .standby
+        } else {
+            await disconnect()
+        }
+    }
+
+    /// Close the connection and let the app sleep. The next Start needs Wi-Fi.
+    func disconnect() async {
+        stopRoute()
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        desired = nil
+        await service.disconnect()
+        status = .idle
         keeper.end()
+    }
+
+    /// Keep the connection open after Stop. On by default; costs some battery,
+    /// because the app keeps running in the background.
+    var holdConnection: Bool {
+        get { UserDefaults.standard.object(forKey: "holdConnection") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "holdConnection") }
     }
 
     var isSimulating: Bool { desired != nil }
@@ -242,7 +267,7 @@ final class AppModel {
                     if self.desired != nil {
                         self.scheduleReconnect(reason: reason, immediately: false)
                     } else {
-                        self.status = .failed("Connection lost: \(reason)")
+                        self.status = .failed("Connection lost: \(reason). Reconnecting needs Wi-Fi.")
                         self.keeper.end()
                     }
                 }
@@ -286,6 +311,9 @@ enum SimulationStatus: Equatable {
     case active(Coordinate)
     case reconnecting(attempt: Int, reason: String)
     case stopping
+    /// Real location showing, connection to the phone kept open so Start works
+    /// again without Wi-Fi.
+    case standby
     case failed(String)
 
     var isBusy: Bool {

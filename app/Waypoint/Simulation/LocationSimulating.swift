@@ -20,7 +20,11 @@ import Foundation
 /// and `RustLocationService` conforms to this protocol, holding the session pointer.
 protocol LocationSimulating: Sendable {
     func setLocation(_ coordinate: Coordinate) async throws
+    /// Restore the real location. Keeps the connection open, so the next
+    /// setLocation doesn't need to reconnect (which only works on Wi-Fi).
     func clearLocation() async throws
+    /// Close the connection to the phone's developer services.
+    func disconnect() async
     var events: AsyncStream<SessionEvent> { get }
 }
 
@@ -73,6 +77,8 @@ actor StubLocationService: LocationSimulating {
         current = coordinate
         print("[Stub] set \(coordinate.formatted)")
     }
+
+    func disconnect() async {}
 
     func clearLocation() async throws {
         guard isSessionOpen else { return }

@@ -57,9 +57,12 @@ struct ControlPanel: View {
                 .disabled(!canStart)
 
                 Button(role: .destructive) {
-                    Task { await model.stop() }
+                    Task {
+                        if model.status == .standby { await model.disconnect() } else { await model.stop() }
+                    }
                 } label: {
-                    Label("Stop", systemImage: "stop.fill")
+                    Label(model.status == .standby ? "Disconnect" : "Stop",
+                          systemImage: model.status == .standby ? "link.badge.minus" : "stop.fill")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -106,6 +109,9 @@ struct ControlPanel: View {
                 .foregroundStyle(.orange)
         case .stopping:
             HStack { ProgressView(); Text("Restoring real location…") }
+        case .standby:
+            Label("Real location · still connected", systemImage: "link")
+                .foregroundStyle(.secondary)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.red)
@@ -124,7 +130,7 @@ struct ControlPanel: View {
     private var canStop: Bool {
         // Allowed after a failure too, so you can always try to restore.
         switch model.status {
-        case .active, .failed, .reconnecting: true
+        case .active, .failed, .reconnecting, .standby: true
         default: false
         }
     }

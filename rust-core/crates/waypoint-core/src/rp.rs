@@ -81,7 +81,8 @@ pub async fn find_port(addr: IpAddr) -> Result<u16> {
         Ok(Ok(_))
     ) {
         return Err(Error::NoDevice(format!(
-            ": nothing answers at {addr}. Is the WireGuard Waypoint tunnel on?"
+            ": nothing answers at {addr}. Connecting needs the iPhone joined to a Wi-Fi network \
+             (iOS refuses developer connections otherwise) and the WireGuard Waypoint tunnel on"
         )));
     }
     info!("RemotePairing is not on {RP_PORT}; scanning the phone's ports");

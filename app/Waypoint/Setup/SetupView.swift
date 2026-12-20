@@ -13,6 +13,7 @@ struct SetupView: View {
     @State private var checking = false
     @State private var result: CheckResult?
     @State private var host = AppFiles.host
+    @AppStorage("holdConnection") private var holdConnection = true
 
     enum CheckResult {
         case ok(String)
@@ -100,6 +101,14 @@ struct SetupView: View {
                     Text("3. Check")
                 } footer: {
                     Text("After each reboot the phone needs the Developer Disk Image mounted again. Waypoint does that by itself on Start (it needs internet once for Apple's signing server).")
+                }
+
+                Section {
+                    Toggle("Stay connected after Stop", isOn: $holdConnection)
+                } header: {
+                    Text("Away from Wi-Fi")
+                } footer: {
+                    Text("iOS only lets Waypoint connect while the iPhone is joined to a Wi-Fi network, but a connection made on Wi-Fi keeps working on mobile data. With this on, Stop restores your real location but stays connected, so you can Start again anywhere. Uses a little more battery until you tap Disconnect.")
                 }
 
                 Section("Diagnostics") {

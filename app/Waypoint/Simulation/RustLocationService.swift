@@ -55,7 +55,8 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
     func clearLocation() async throws {
         try await run {
             guard let s = self.session else { return }
-            defer { self.closeSession() }
+            // The session stays open on purpose: iOS only lets a new connection
+            // in while Wi-Fi is joined, but an open one keeps working without it.
             var err: UnsafeMutablePointer<CChar>?
             let code = wp_session_clear(s, &err)
             // If the connection is already gone the phone has reverted anyway.
@@ -140,6 +141,10 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
         var err: UnsafeMutablePointer<CChar>?
         let code = wp_session_set(s, WpCoordinate(latitude: c.latitude, longitude: c.longitude), &err)
         guard code == WP_OK else { throw Self.error(code, err) }
+    }
+
+    func disconnect() async {
+        _ = try? await run { self.closeSession() }
     }
 
     private func closeSession() {
