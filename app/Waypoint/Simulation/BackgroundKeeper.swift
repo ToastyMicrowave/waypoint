@@ -15,8 +15,9 @@ import CoreLocation
 ///   location session (blue status-bar pill). That keeps it alive with only
 ///   When In Use permission, as long as it was started while the app was in front.
 ///
-/// We don't care about the fixes themselves. Accuracy is set coarse to save battery,
-/// and the fixes will be the simulated location anyway.
+/// We don't care about the fixes themselves, so we ask for as little as possible
+/// (see init). If iOS suspends us anyway, the session drops and AppModel reconnects
+/// when the app is next in front or the phone next joins Wi-Fi.
 @MainActor
 final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
@@ -28,8 +29,13 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
     override init() {
         super.init()
         manager.delegate = self
+        // Coarsest accuracy plus a big distance filter: iOS can serve this from cell
+        // towers, never needs to power the GPS for us, and almost never wakes us with
+        // a fix. The process still counts as "updating location", which is all we want.
+        // Other apps' requests are unaffected: locationd runs at the best level any app
+        // asks for, so Maps navigation still gets full GPS.
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-        manager.distanceFilter = kCLDistanceFilterNone
+        manager.distanceFilter = 3_000
         manager.pausesLocationUpdatesAutomatically = false  // otherwise iOS may pause us when "stationary"
         manager.activityType = .other
     }
