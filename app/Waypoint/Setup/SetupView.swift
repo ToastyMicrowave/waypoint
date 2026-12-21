@@ -14,6 +14,9 @@ struct SetupView: View {
     @State private var result: CheckResult?
     @State private var host = AppFiles.host
     @AppStorage("holdConnection") private var holdConnection = true
+    @AppStorage("autoConnect") private var autoConnect = true
+    @AppStorage("autoVPN") private var autoVPN = true
+    @AppStorage("vpnShortcutName") private var vpnShortcutName = VPNSwitcher.defaultShortcutName
 
     enum CheckResult {
         case ok(String)
@@ -105,10 +108,34 @@ struct SetupView: View {
 
                 Section {
                     Toggle("Stay connected after Stop", isOn: $holdConnection)
+                    Toggle("Connect when the iPhone joins Wi-Fi", isOn: $autoConnect)
+                        .disabled(!holdConnection)
                 } header: {
                     Text("Away from Wi-Fi")
                 } footer: {
-                    Text("iOS only lets Waypoint connect while the iPhone is joined to a Wi-Fi network, but a connection made on Wi-Fi keeps working on mobile data. With this on, Stop restores your real location but stays connected, so you can Start again anywhere. Uses a little more battery until you tap Disconnect.")
+                    Text("iOS only lets Waypoint connect while the iPhone is joined to a Wi-Fi network, but a connection made on Wi-Fi keeps working on mobile data. With this on, Stop restores your real location but stays connected, so you can Start again anywhere. Uses a little more battery until you tap Disconnect. Auto-connect only happens while Waypoint is open or running in the background, and only if the WireGuard tunnel is already on.")
+                }
+
+                Section {
+                    Toggle("Switch VPN to WireGuard on Start", isOn: $autoVPN)
+                    TextField("Shortcut name", text: $vpnShortcutName)
+                        .autocorrectionDisabled()
+                        .disabled(!autoVPN)
+                } header: {
+                    Text("VPN switching")
+                } footer: {
+                    Text("iOS won't let Waypoint turn on another app's VPN, but a Shortcut can. Make it once: Shortcuts app → + → Add Action → \"Set VPN\" → set it to Connect, VPN: Waypoint → name the shortcut \"\(vpnShortcutName)\". When the tunnel is off, Start runs it, then comes back here. Turning WireGuard on also turns Mullvad or Tailscale off.")
+                }
+
+                if let signing = SigningInfo.summary {
+                    Section {
+                        Label(signing, systemImage: (SigningInfo.daysLeft ?? 9) <= 1 ? "exclamationmark.triangle.fill" : "signature")
+                            .foregroundStyle((SigningInfo.daysLeft ?? 9) <= 1 ? .red : .secondary)
+                    } header: {
+                        Text("Signing")
+                    } footer: {
+                        Text("A free Apple developer account signs apps for 7 days. Reinstalling from the Mac renews it. You'll get a notification the day before.")
+                    }
                 }
 
                 Section("Diagnostics") {

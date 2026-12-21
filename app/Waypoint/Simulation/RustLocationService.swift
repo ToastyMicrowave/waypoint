@@ -143,6 +143,10 @@ final class RustLocationService: LocationSimulating, DeviceDiagnosing, @unchecke
         guard code == WP_OK else { throw Self.error(code, err) }
     }
 
+    func connect() async throws {
+        try await run { try self.openIfNeeded() }
+    }
+
     func disconnect() async {
         _ = try? await run { self.closeSession() }
     }

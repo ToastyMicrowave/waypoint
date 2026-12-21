@@ -1,4 +1,5 @@
 import CoreLocation
+import Network
 import MapKit
 import SwiftUI
 import WaypointCore
@@ -39,17 +40,25 @@ final class AppModel {
     private var desired: Coordinate?
     private var reconnectTask: Task<Void, Never>?
 
+    /// The user tapped Disconnect: don't auto-connect again until they Start.
+    private var userDisconnected = false
+    private let pathMonitor = NWPathMonitor()
+    private var onWiFi = false
+    private var autoConnectTask: Task<Void, Never>?
+
     init(service: LocationSimulating) {
         self.service = service
         authorization = keeper.authorization
         keeper.onAuthorizationChange = { [weak self] in self?.authorization = $0 }
         listenForSessionEvents()
+        watchWiFi()
     }
 
     func onLaunch() {
         Loopback.start()
         AppFiles.protectPairingFile()
         keeper.requestWhenInUse()
+        Task { await SigningInfo.scheduleReminders() }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "autotest") { Task { await autotest() } }
         #endif
@@ -62,6 +71,65 @@ final class AppModel {
         Loopback.start()
         if desired != nil, status.activeCoordinate == nil, !status.isBusy, reconnectTask == nil {
             scheduleReconnect(reason: "returned to foreground", immediately: true)
+        } else {
+            autoConnectIfUseful(reason: "foreground")
+        }
+    }
+
+    // MARK: - Auto-connect on Wi-Fi
+
+    /// iOS only accepts new developer-service connections while the iPhone is joined
+    /// to Wi-Fi, and an open connection keeps working after Wi-Fi goes. So connect
+    /// whenever Wi-Fi is there and we aren't connected, and Start works later on 5G.
+    var autoConnect: Bool {
+        get { UserDefaults.standard.object(forKey: "autoConnect") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "autoConnect") }
+    }
+
+    private func watchWiFi() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let wifi = path.status == .satisfied && path.usesInterfaceType(.wifi)
+            Task { @MainActor [weak self] in
+                guard let self, wifi != self.onWiFi else { return }
+                self.onWiFi = wifi
+                if wifi { self.autoConnectIfUseful(reason: "joined Wi-Fi") }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "waypoint.path"))
+    }
+
+    private func autoConnectIfUseful(reason: String) {
+        guard autoConnect, holdConnection, onWiFi, !userDisconnected, AppFiles.hasPairingFile,
+              autoConnectTask == nil, reconnectTask == nil else { return }
+        switch status {
+        case .idle, .failed: break
+        default: return
+        }
+        autoConnectTask = Task { [weak self] in
+            defer { self?.autoConnectTask = nil }
+            // Only if the WireGuard tunnel is already on: running the VPN Shortcut
+            // would throw the user into another app they didn't ask for.
+            guard await VPNSwitcher.tunnelUp() else {
+                LogStore.shared.append("[auto] \(reason): WireGuard tunnel is off, not connecting")
+                return
+            }
+            guard let self else { return }
+            switch self.status {
+            case .idle, .failed: await self.connectQuietly(reason: reason)
+            default: return
+            }
+        }
+    }
+
+    private func connectQuietly(reason: String) async {
+        keeper.begin()
+        do {
+            try await service.connect()
+            LogStore.shared.append("[auto] connected (\(reason))")
+            if desired == nil, !status.isBusy { status = .standby }
+        } catch {
+            LogStore.shared.append("[auto] connect failed (\(reason)): \(error.localizedDescription)")
+            if case .standby = status {} else if status.activeCoordinate == nil { keeper.end() }
         }
     }
 
@@ -135,10 +203,18 @@ final class AppModel {
         reconnectTask?.cancel()
         reconnectTask = nil
         desired = c
+        userDisconnected = false
         keeper.requestAlwaysIfNeeded()
         // Keep-alive must start while we're in the foreground, before the session opens.
         keeper.begin()
+        let wasConnected: Bool = {
+            switch status { case .active, .standby: true; default: false }
+        }()
         status = .starting(c)
+        if !wasConnected {
+            // A new connection needs the WireGuard tunnel; switch to it if needed.
+            _ = await VPNSwitcher.ensureTunnel()
+        }
         do {
             try await service.setLocation(c)
             status = .active(c)
@@ -180,6 +256,7 @@ final class AppModel {
         reconnectTask?.cancel()
         reconnectTask = nil
         desired = nil
+        userDisconnected = true
         await service.disconnect()
         status = .idle
         keeper.end()

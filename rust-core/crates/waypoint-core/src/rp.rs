@@ -220,3 +220,64 @@ pub async fn install_ddi(t: &mut RpTunnel, restore_dir: &Path) -> Result<String>
     let c = idevice::cryptexd::install_ddi(&mut t.adapter, &mut t.handshake, &assets).await?;
     Ok(format!("{} {}", c.identifier, c.version))
 }
+
+pub enum DdiOutcome {
+    AlreadyMounted,
+    MountedNow(String),
+    NoBundledImage,
+}
+
+/// The bundled image's build, from its BuildManifest ("27B52"), for error messages.
+fn bundled_build(restore_dir: &Path) -> Option<String> {
+    let v = plist::Value::from_file(restore_dir.join("BuildManifest.plist")).ok()?;
+    let d = v.as_dictionary()?;
+    let build = d.get("ProductBuildVersion").and_then(|x| x.as_string());
+    let ver = d.get("ProductVersion").and_then(|x| x.as_string());
+    Some(match (ver, build) {
+        (Some(v), Some(b)) => format!("{v} ({b})"),
+        (None, Some(b)) | (Some(b), None) => b.to_string(),
+        _ => return None,
+    })
+}
+
+/// Check the DDI and install it if needed, over RemotePairing. Same robustness as the
+/// Mac path in `ddi::install_cryptex`: up to 3 tries, each on a fresh tunnel (the
+/// 17 MB upload sometimes times out), and "already exists" counts as success.
+/// A non-transient failure is reported as a likely version mismatch, which is what
+/// happens after an iOS update that the bundled image doesn't cover.
+pub async fn ensure_ddi(addr: IpAddr, rp_path: &Path, restore_dir: Option<&Path>) -> Result<DdiOutcome> {
+    let mut rp = read_pairing(rp_path).await?;
+    let mut t = open_tunnel(addr, &mut rp).await?;
+    let (ios, mounted) = status(&mut t).await?;
+    if mounted.is_some() {
+        return Ok(DdiOutcome::AlreadyMounted);
+    }
+    let Some(dir) = restore_dir else { return Ok(DdiOutcome::NoBundledImage) };
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match install_ddi(&mut t, dir).await {
+            Ok(c) => return Ok(DdiOutcome::MountedNow(c)),
+            Err(Error::Device(e)) if crate::ddi::is_cryptex_exists(&e) => {
+                return Ok(DdiOutcome::AlreadyMounted);
+            }
+            Err(Error::Device(e)) if attempt < 3 && crate::ddi::is_transient(&e) => {
+                tracing::warn!("DDI install attempt {attempt} failed ({e}); retrying on a new tunnel");
+                tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
+                drop(t);
+                t = open_tunnel(addr, &mut rp).await?;
+            }
+            Err(e) => {
+                let bundled = bundled_build(dir).unwrap_or_else(|| "unknown".into());
+                let ios = ios.unwrap_or_else(|| "unknown".into());
+                return Err(Error::Other(format!(
+                    "Couldn't mount the Developer Disk Image ({e}). Waypoint carries the image from \
+                     Xcode build {bundled}; this iPhone runs iOS {ios}. After an iOS update this usually \
+                     means the image is too old. Fix: update Xcode on the Mac, run app/scripts/bundle-ddi.sh \
+                     and reinstall Waypoint. Quicker: plug the iPhone into the Mac with Xcode open once; \
+                     the Mac mounts it, and it stays mounted until the next reboot"
+                )));
+            }
+        }
+    }
+}

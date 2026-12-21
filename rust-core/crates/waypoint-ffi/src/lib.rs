@@ -506,15 +506,15 @@ pub unsafe extern "C" fn wp_rp_ensure_ddi(
         let (addr, path) = unsafe { rp_args(host, rp_file)? };
         let dir = unsafe { cstr(ddi_dir) }.map(PathBuf::from);
         timed(DDI_TIMEOUT, "DDI mount", move || async move {
-            let mut rpf = waypoint_core::rp::read_pairing(&path).await?;
-            let mut t = waypoint_core::rp::open_tunnel(addr, &mut rpf).await?;
-            if waypoint_core::rp::status(&mut t).await?.1.is_some() {
-                return Ok(0);
-            }
-            let Some(dir) = dir else { return Ok(WP_ERR_DDI_MISSING) };
-            let installed = waypoint_core::rp::install_ddi(&mut t, &dir).await?;
-            tracing::info!("installed DDI {installed}");
-            Ok(1)
+            use waypoint_core::rp::DdiOutcome::*;
+            Ok(match waypoint_core::rp::ensure_ddi(addr, &path, dir.as_deref()).await? {
+                AlreadyMounted => 0,
+                MountedNow(c) => {
+                    tracing::info!("installed DDI {c}");
+                    1
+                }
+                NoBundledImage => WP_ERR_DDI_MISSING,
+            })
         })
     })
 }

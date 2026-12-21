@@ -59,6 +59,8 @@ int32_t wp_loopback_start(uint16_t port, const uint8_t *server_private_key,
                           const uint8_t *client_public_key);
 void wp_loopback_stop(void);
 bool wp_loopback_is_running(void);
+// 1 if the WireGuard tunnel delivers 10.7.0.1 traffic to the reflector, else 0.
+int32_t wp_loopback_tunnel_up(uint32_t timeout_ms);
 typedef struct WpLoopbackStats {
     uint64_t datagrams;   // UDP datagrams received from WireGuard
     uint64_t handshakes;  // handshake/cookie replies sent

@@ -74,6 +74,12 @@ struct ControlPanel: View {
                 RouteControls(route: route)
             }
 
+            if let warning = SigningInfo.warning {
+                Text(warning)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
             if let warning = model.backgroundWarning {
                 Text(warning)
                     .font(.caption)

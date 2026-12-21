@@ -29,6 +29,11 @@ targets:
         NSLocationWhenInUseUsageDescription: "Waypoint uses location to stay running in the background so the simulated location keeps holding."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Waypoint needs Always access so the simulated location keeps holding while the app is in the background."
         UIBackgroundModes: [location]
+        # waypoint://vpn-ready comes back from the "switch VPN" Shortcut (x-callback).
+        CFBundleURLTypes:
+          - CFBundleURLName: waypoint
+            CFBundleURLSchemes: [waypoint]
+        LSApplicationQueriesSchemes: [shortcuts]
     # Team and bundle id come from Config/Local.xcconfig (git-ignored).
     configFiles:
       Debug: Config/Signing.xcconfig

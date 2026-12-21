@@ -344,3 +344,30 @@ mod tests {
         assert_eq!(&got[20..24], b"ping");
     }
 }
+
+/// Is the WireGuard tunnel up and routing 10.7.0.1 to us? Sends one TCP SYN to
+/// `host`:62078 and checks whether it showed up at the reflector. 1 = up, 0 = not.
+/// Blocks for at most `timeout_ms`. Used to decide whether to run the user's
+/// "switch VPN to Waypoint" Shortcut before connecting.
+#[unsafe(no_mangle)]
+pub extern "C" fn wp_loopback_tunnel_up(timeout_ms: u32) -> i32 {
+    let r = std::panic::catch_unwind(|| {
+        if !wp_loopback_is_running() {
+            return 0;
+        }
+        let before = STAT_DATAGRAMS.load(Ordering::Relaxed);
+        let limit = Duration::from_millis(u64::from(timeout_ms.max(100)));
+        let addr = SocketAddr::from(([10, 7, 0, 1], 62078));
+        let started = std::time::Instant::now();
+        let _ = std::net::TcpStream::connect_timeout(&addr, limit);
+        // The SYN may still be in flight if connect failed fast (no route).
+        while started.elapsed() < limit {
+            if STAT_DATAGRAMS.load(Ordering::Relaxed) > before {
+                return 1;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        i32::from(STAT_DATAGRAMS.load(Ordering::Relaxed) > before)
+    });
+    r.unwrap_or(0)
+}

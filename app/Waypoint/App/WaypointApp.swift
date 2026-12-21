@@ -9,6 +9,7 @@ struct WaypointApp: App {
         WindowGroup {
             ContentView()
                 .environment(model)
+                .onOpenURL { VPNSwitcher.handle($0) }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.onForeground() }

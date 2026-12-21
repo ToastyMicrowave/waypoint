@@ -25,6 +25,8 @@ protocol LocationSimulating: Sendable {
     func clearLocation() async throws
     /// Close the connection to the phone's developer services.
     func disconnect() async
+    /// Open the connection (and mount the DDI) without setting a location.
+    func connect() async throws
     var events: AsyncStream<SessionEvent> { get }
 }
 
@@ -79,6 +81,8 @@ actor StubLocationService: LocationSimulating {
     }
 
     func disconnect() async {}
+
+    func connect() async throws {}
 
     func clearLocation() async throws {
         guard isSessionOpen else { return }
