@@ -58,7 +58,11 @@ final class AppModel {
         Loopback.start()
         AppFiles.protectPairingFile()
         keeper.requestWhenInUse()
-        Task { await SigningInfo.scheduleReminders() }
+        Task {
+            // Not at the same moment as the location prompt: iOS shows one at a time.
+            try? await Task.sleep(for: .seconds(4))
+            await SigningInfo.scheduleReminders()
+        }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "autotest") { Task { await autotest() } }
         #endif
@@ -189,6 +193,12 @@ final class AppModel {
     }
 
     // MARK: - Start / Stop
+
+    /// One tap from the saved-places bar: pin it, show it, and start (or move) there.
+    func go(to place: SavedPlace) async {
+        dropPin(at: place.coordinate, title: place.name, recenter: true)
+        await start()
+    }
 
     /// Start, or move an active simulation to the current pin.
     func start() async {

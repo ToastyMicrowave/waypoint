@@ -15,6 +15,7 @@ struct SetupView: View {
     @State private var host = AppFiles.host
     @AppStorage("holdConnection") private var holdConnection = true
     @AppStorage("autoConnect") private var autoConnect = true
+    @State private var reminderState: String?
     @AppStorage("autoVPN") private var autoVPN = true
     @AppStorage("vpnShortcutName") private var vpnShortcutName = VPNSwitcher.defaultShortcutName
 
@@ -131,10 +132,13 @@ struct SetupView: View {
                     Section {
                         Label(signing, systemImage: (SigningInfo.daysLeft ?? 9) <= 1 ? "exclamationmark.triangle.fill" : "signature")
                             .foregroundStyle((SigningInfo.daysLeft ?? 9) <= 1 ? .red : .secondary)
+                        Button(reminderState ?? "Remind me before it expires") {
+                            Task { reminderState = await SigningInfo.scheduleReminders() }
+                        }
                     } header: {
                         Text("Signing")
                     } footer: {
-                        Text("A free Apple developer account signs apps for 7 days. Reinstalling from the Mac renews it. You'll get a notification the day before.")
+                        Text("A free Apple developer account signs apps for 7 days. Reinstalling from the Mac renews it.")
                     }
                 }
 

@@ -36,10 +36,22 @@ enum SigningInfo {
 
     /// Local reminders the day before and 2 hours before. Asks for notification
     /// permission the first time.
-    static func scheduleReminders() async {
-        guard let expiry else { return }
+    @discardableResult
+    static func scheduleReminders() async -> String {
+        guard let expiry else { return "No signing date found" }
         let center = UNUserNotificationCenter.current()
-        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+        let granted: Bool
+        do {
+            granted = try await center.requestAuthorization(options: [.alert, .sound])
+        } catch {
+            LogStore.shared.append("[signing] notification permission error: \(error.localizedDescription)")
+            return "Couldn't ask for notifications"
+        }
+        guard granted else {
+            LogStore.shared.append("[signing] notifications not allowed")
+            return "Notifications are off: Settings → Waypoint → Notifications"
+        }
+        var scheduled = 0
         center.removePendingNotificationRequests(withIdentifiers: ["sign-1d", "sign-2h"])
         for (id, offset, body) in [
             ("sign-1d", -24.0 * 3600, "Waypoint stops opening tomorrow. Reinstall it from the Mac to renew it for another 7 days."),
@@ -53,7 +65,9 @@ enum SigningInfo {
             let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
             let req = UNNotificationRequest(identifier: id, content: content,
                                             trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false))
-            try? await center.add(req)
+            if (try? await center.add(req)) != nil { scheduled += 1 }
         }
+        LogStore.shared.append("[signing] \(scheduled) reminder(s) scheduled before \(expiry)")
+        return scheduled > 0 ? "Reminder set ✓" : "Too close to expiry for a reminder"
     }
 }

@@ -71,9 +71,12 @@ struct ContentView: View {
             Button("OK", role: .cancel) {}
         } message: { Text(gpxError ?? "") }
         .safeAreaInset(edge: .bottom) {
-            ControlPanel()
-                .padding(.horizontal)
-                .padding(.bottom, 8)
+            VStack(spacing: 8) {
+                QuickPlacesBar { showPlaces = true }
+                ControlPanel()
+                    .padding(.horizontal)
+            }
+            .padding(.bottom, 8)
         }
         .onAppear { model.onLaunch() }
     }
