@@ -59,6 +59,9 @@ enum Cmd {
         /// Re-runs the full Xcode cryptex -> TSS -> cryptexd path; mainly for testing.
         #[arg(long)]
         force: bool,
+        /// Uninstall the current DDI cryptex first, then install ours (testing aid).
+        #[arg(long)]
+        reinstall: bool,
     },
     /// Set the simulated location
     #[command(allow_negative_numbers = true)]
@@ -174,10 +177,16 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Cmd::Mount { force } => {
+        Cmd::Mount { force, reinstall } => {
             let p = device::provider(&target(&cli)).await?;
             let info = device::probe(&*p).await?;
-            if *force {
+            if *reinstall {
+                let t = std::time::Instant::now();
+                let removed = ddi::uninstall_cryptex(&*p).await.context("uninstalling DDI cryptex")?;
+                println!("old DDI cryptex removed: {removed}");
+                mount(&*p, &info, &ddi_source(&cli)).await?;
+                println!("reinstall took {:.1}s", t.elapsed().as_secs_f64());
+            } else if *force {
                 let src = ddi_source(&cli);
                 let installed = ddi::install_cryptex(&*p, &src.xcode_restore_dir)
                     .await

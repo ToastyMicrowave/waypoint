@@ -122,9 +122,59 @@ pub async fn install_cryptex(provider: &dyn IdeviceProvider, restore_dir: &Path)
         )));
     }
     let assets = cryptexd::Cryptex1Assets::load(restore_dir).await?;
+    // The 17 MB upload rides a userspace TCP stack over the CoreDevice tunnel. Seen on
+    // 2026-12-14: about 1 in 3 installs right after an uninstall timed out mid-transfer,
+    // and a retry on a fresh tunnel then worked. So: up to 3 tries, each on a new tunnel.
+    let mut attempt = 0;
+    let result = loop {
+        attempt += 1;
+        let (mut adapter, mut handshake) = rsd(provider).await?;
+        match cryptexd::install_ddi(&mut adapter, &mut handshake, &assets).await {
+            Err(e) if attempt < 3 && is_transient(&e) => {
+                warn!("cryptex install attempt {attempt} failed ({e}); retrying on a new tunnel");
+                tokio::time::sleep(std::time::Duration::from_millis(500 * attempt)).await;
+            }
+            other => break other,
+        }
+    };
+    match result {
+        Ok(c) => Ok(format!("{} {}", c.identifier, c.version)),
+        // Someone else (usually macOS CoreDevice) installed it between our check and
+        // our install. cryptexd says EEXIST (17) only after TSS signing and upload,
+        // so this still means everything on our side worked. Not an error.
+        Err(e) if is_cryptex_exists(&e) => {
+            info!("cryptexd: DDI cryptex already exists, treating as mounted");
+            Ok(installed_cryptex(provider)
+                .await?
+                .unwrap_or_else(|| "com.apple.MobileAsset.DDI (already installed)".into()))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(crate) fn is_transient(e: &IdeviceError) -> bool {
+    let s = e.to_string();
+    s.contains("timed out") || s.contains("timeout") || s.contains("socket io failed")
+}
+
+pub(crate) fn is_cryptex_exists(e: &IdeviceError) -> bool {
+    let s = e.to_string();
+    s.contains("com.apple.security.cryptex: 17") || s.contains("cryptex already exists")
+}
+
+/// Remove the installed DDI cryptex (it would vanish at the next reboot anyway).
+/// Testing aid: lets `mount` run the real install path even though macOS CoreDevice
+/// mounts the DDI on its own whenever the phone connects to a Mac with Xcode.
+pub async fn uninstall_cryptex(provider: &dyn IdeviceProvider) -> Result<bool> {
+    use idevice::RsdService as _;
     let (mut adapter, mut handshake) = rsd(provider).await?;
-    let c = cryptexd::install_ddi(&mut adapter, &mut handshake, &assets).await?;
-    Ok(format!("{} {}", c.identifier, c.version))
+    let Some(c) = cryptexd::installed_ddi(&mut adapter, &mut handshake).await? else {
+        return Ok(false);
+    };
+    let client: cryptexd::CryptexdClient<Box<dyn idevice::ReadWrite>> =
+        cryptexd::CryptexdClient::connect_rsd(&mut adapter, &mut handshake).await?;
+    client.uninstall(&c.identifier, Some(&c.version)).await?;
+    Ok(true)
 }
 
 /// Chip/board IDs the phone reports, for diagnosing manifest mismatches.
